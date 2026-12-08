@@ -1,0 +1,19 @@
+{
+  "id": "oc-wled",
+  "name": "OpenCreator WLED",
+  "version": "0.1.0",
+  "description": "Drives a WLED strip from the printer state: white-to-red heating gradient, a glow that follows the carriage while printing, pause, complete and cooldown effects. Any LED count, settings web page on port 8790. Works in SoC and Tunneled modes.",
+  "startup": [
+    {
+      "name": "oc-wled",
+      "exec": "scripts/start.sh",
+      "type": "service"
+    }
+  ],
+  "scripts": {
+    "install": "scripts/install.sh",
+    "update": "scripts/update.sh",
+    "uninstall": "scripts/uninstall.sh"
+  },
+  "open_link": "http://opencreatorsoc.local:8790/"
+}

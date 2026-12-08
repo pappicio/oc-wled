@@ -1,0 +1,482 @@
+<!doctype html>
+<html lang="it">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>OpenCreator WLED</title>
+<style>
+:root {
+  --bg: #0d1015; --panel: #151a21; --panel2: #1b222b; --line: #27303b;
+  --text: #e8edf3; --muted: #8b97a6; --accent: #ff8a3d; --accent-ink: #1a0e04;
+  --ok: #3ddc84; --bad: #ff5d5d; --warn: #ffc24a;
+  --radius: 10px; color-scheme: dark;
+}
+@media (prefers-color-scheme: light) {
+  :root:not([data-theme="dark"]) {
+    --bg: #f2f4f7; --panel: #ffffff; --panel2: #f6f8fa; --line: #d7dde5;
+    --text: #1b2430; --muted: #5d6b7c; --accent: #d9560b; --accent-ink: #ffffff;
+    --ok: #138a4a; --bad: #c62828; --warn: #a56a00; color-scheme: light;
+  }
+}
+* { box-sizing: border-box; }
+html { background: var(--bg); }
+body {
+  margin: 0; background: var(--bg); color: var(--text);
+  font: 15px/1.45 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  padding-bottom: 84px;
+}
+.wrap { max-width: 1180px; margin: 0 auto; padding: 0 16px; }
+header { padding: 18px 0 8px; display: flex; flex-wrap: wrap; gap: 10px 16px; align-items: center; }
+h1 { font-size: 20px; margin: 0; letter-spacing: .2px; }
+h1 span { color: var(--accent); }
+.pills { display: flex; flex-wrap: wrap; gap: 8px; margin-left: auto; align-items: center; }
+.pill {
+  display: inline-flex; align-items: center; gap: 7px; padding: 4px 10px;
+  border: 1px solid var(--line); border-radius: 99px; background: var(--panel);
+  font-size: 12.5px; color: var(--muted);
+}
+.dot { width: 8px; height: 8px; border-radius: 50%; background: var(--muted); }
+.pill.ok .dot { background: var(--ok); } .pill.bad .dot { background: var(--bad); }
+.pill b { color: var(--text); font-weight: 600; }
+select, input[type=text], input[type=number] {
+  background: var(--panel2); color: var(--text); border: 1px solid var(--line);
+  border-radius: 7px; padding: 7px 9px; font: inherit; min-width: 0;
+}
+select:focus, input:focus, button:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+
+.live {
+  position: sticky; top: 0; z-index: 5; background: var(--bg);
+  padding: 10px 0 12px; border-bottom: 1px solid var(--line);
+}
+.live-box { background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); padding: 12px 14px; }
+.live-top { display: flex; flex-wrap: wrap; gap: 8px 14px; align-items: baseline; margin-bottom: 8px; }
+.live-top .state { font-weight: 650; text-transform: capitalize; }
+.live-top .meta { color: var(--muted); font-size: 13px; font-variant-numeric: tabular-nums; }
+.live-top button { margin-left: auto; }
+canvas { display: block; width: 100%; height: 34px; border-radius: 6px; background: #05070a; }
+
+main { display: grid; grid-template-columns: repeat(auto-fit, minmax(340px, 1fr)); gap: 14px; margin-top: 16px; align-items: start; }
+.card { background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); overflow: hidden; }
+.card > summary {
+  list-style: none; cursor: pointer; padding: 12px 14px; display: flex; align-items: center; gap: 10px;
+  font-weight: 650;
+}
+.card > summary::-webkit-details-marker { display: none; }
+.card > summary::after { content: "▾"; margin-left: auto; color: var(--muted); transition: transform .15s; }
+.card:not([open]) > summary::after { transform: rotate(-90deg); }
+.swatch { width: 12px; height: 12px; border-radius: 3px; flex: none; }
+.card .desc { color: var(--muted); font-weight: 400; font-size: 13px; padding: 0 14px 6px; margin: -4px 0 0; }
+.fields { padding: 4px 14px 14px; display: grid; gap: 11px; }
+.row { display: grid; grid-template-columns: minmax(110px, 38%) 1fr; gap: 10px; align-items: center; }
+.row > label { color: var(--muted); font-size: 13.5px; }
+.row .ctl { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; min-width: 0; }
+.row .hint { grid-column: 2; color: var(--muted); font-size: 12.5px; margin-top: -6px; }
+.row .hint.ok { color: var(--ok); } .row .hint.bad { color: var(--bad); }
+input[type=color] {
+  width: 42px; height: 30px; padding: 2px; border: 1px solid var(--line); border-radius: 7px;
+  background: var(--panel2); cursor: pointer;
+}
+input[type=range] { flex: 1; min-width: 110px; accent-color: var(--accent); }
+.val { font-variant-numeric: tabular-nums; color: var(--text); min-width: 3.2ch; text-align: right; font-size: 13px; }
+input[type=checkbox] { width: 18px; height: 18px; accent-color: var(--accent); }
+input[type=number] { width: 96px; }
+input.host { flex: 1; min-width: 150px; }
+.gradbar { height: 12px; flex: 1 0 100%; border-radius: 6px; border: 1px solid var(--line); }
+button {
+  font: inherit; border: 1px solid var(--line); background: var(--panel2); color: var(--text);
+  border-radius: 7px; padding: 6px 12px; cursor: pointer;
+}
+button:hover { border-color: var(--accent); }
+button.primary { background: var(--accent); color: var(--accent-ink); border-color: var(--accent); font-weight: 650; }
+button.primary:disabled { opacity: .45; cursor: default; }
+button.small { padding: 3px 9px; }
+.tests { display: flex; flex-wrap: wrap; gap: 8px; padding: 0 14px 14px; }
+.tests button::before { content: "▶ "; color: var(--accent); }
+.savebar {
+  position: fixed; left: 0; right: 0; bottom: 0; background: var(--panel); border-top: 1px solid var(--line);
+  padding: 12px 16px; z-index: 10;
+}
+.savebar .wrap { display: flex; gap: 10px; align-items: center; padding: 0; }
+.savebar .msg { color: var(--muted); font-size: 13.5px; margin-right: auto; }
+.savebar .msg.dirty { color: var(--warn); } .savebar .msg.ok { color: var(--ok); } .savebar .msg.bad { color: var(--bad); }
+.sub { grid-column: 1 / -1; font-size: 12px; text-transform: uppercase; letter-spacing: .08em; color: var(--muted); margin-top: 4px; }
+@media (max-width: 520px) {
+  .row { grid-template-columns: 1fr; gap: 4px; } .row .hint { grid-column: 1; }
+  .pills { margin-left: 0; }
+}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <h1>OpenCreator <span>WLED</span></h1>
+    <div class="pills">
+      <span class="pill" id="pill-printer"><i class="dot"></i><span></span></span>
+      <span class="pill" id="pill-wled"><i class="dot"></i><span></span></span>
+      <select id="lang" aria-label="Language">
+        <option value="auto">Auto</option><option value="it">Italiano</option><option value="en">English</option>
+      </select>
+    </div>
+  </header>
+  <div class="live">
+    <div class="live-box">
+      <div class="live-top">
+        <span class="state" id="live-state">—</span>
+        <span class="meta" id="live-meta"></span>
+        <button id="stop-test" hidden></button>
+      </div>
+      <canvas id="strip" height="34"></canvas>
+    </div>
+  </div>
+  <main id="cards"></main>
+</div>
+<div class="savebar"><div class="wrap">
+  <span class="msg" id="msg"></span>
+  <button id="reset"></button>
+  <button id="save" class="primary"></button>
+</div></div>
+
+<script>
+"use strict";
+const T = {
+  it: {
+    printer: "Stampante", offline: "Moonraker non raggiungibile", wled_ok: "WLED", wled_bad: "WLED non raggiungibile", wled_none: "WLED non impostato",
+    state: {idle:"a riposo", heating:"riscaldamento", ready:"pronta", printing:"stampa", paused:"pausa", complete:"finita", cancelled:"annullata", cooldown:"raffreddamento", error:"errore", off:"spenta"},
+    ps: {standby:"fermo", printing:"in stampa", paused:"in pausa", complete:"finita", cancelled:"annullata", error:"errore"},
+    testing: "Prova in corso", stop_test: "Ferma prova", save: "Salva", reset: "Ripristina predefiniti",
+    dirty: "Modifiche non salvate", saved: "Salvato", save_fail: "Salvataggio non riuscito", reset_ask: "Ripristinare tutte le impostazioni (WLED escluso)?",
+    check: "Verifica", checking: "Controllo…", leds: "LED",
+    "t.heating": "Prova caldo hotend", "t.heating_bed": "Prova caldo piatto", "t.ready": "Prova pronta", "t.printing": "Prova stampa",
+    "t.paused": "Prova pausa", "t.complete": "Prova fine stampa", "t.cancelled": "Prova annullata", "t.cooldown": "Prova raffreddamento", "t.error": "Prova errore", "t.idle": "Prova riposo",
+    "c.wled": "Collegamento WLED", "c.heating": "Riscaldamento", "c.ready": "Temperatura raggiunta", "c.printing": "Stampa", "c.paused": "Pausa",
+    "c.complete": "Stampa finita", "c.cancelled": "Stampa annullata", "c.cooldown": "Raffreddamento", "c.error": "Errore", "c.idle": "A riposo", "c.advanced": "Avanzate",
+    "d.wled": "Indirizzo della strip e numero di LED. In WLED attiva Config → Sync → Receive UDP realtime.",
+    "d.heating": "Prima del via: dal bianco al rosso mentre l'hotend sale verso il target (e arancio per il piatto).",
+    "d.ready": "Tutti i riscaldatori al target, in attesa che parta la stampa.",
+    "d.printing": "Durante la stampa: un riflesso luminoso segue il carrello sulla strip.",
+    "d.complete": "Dopo l'ultimo layer, poi passa al raffreddamento.", "d.cooldown": "Dal rosso al blu finché l'hotend scende sotto la soglia.",
+    "d.idle": "Colore tenue quando la stampante non fa nulla.", "d.advanced": "Frequenze di aggiornamento e indirizzo Moonraker.",
+    "f.enabled": "Plugin attivo", "f.wled.host": "Host WLED", "f.wled.led_count": "Numero LED", "f.wled.offset": "Primo LED usato", "f.wled.reverse": "Inverti direzione",
+    "f.wled.master_brightness": "Luminosità massima", "f.wled.idle_power_off_min": "Spegni dopo (min)",
+    "h.led_count": "0 = automatico (letto da WLED)", "h.idle_off": "0 = mai. Spegne la strip dopo questi minuti a riposo.",
+    "f.mode": "Modo", "f.gradient": "Gradiente hotend", "f.bed_gradient": "Gradiente piatto", "f.brightness": "Luminosità", "f.bed_enabled": "Mostra anche il piatto",
+    "f.idle_heating": "Anche fuori stampa", "f.color": "Colore", "f.breathe": "Respiro lento", "f.effect": "Effetto", "f.axis": "Asse che segue il carrello",
+    "f.invert": "Inverti verso", "f.base_color": "Colore base", "f.glow_color": "Colore riflesso", "f.base_brightness": "Luminosità base", "f.glow_brightness": "Luminosità riflesso",
+    "f.glow_width": "Larghezza riflesso (LED)", "f.progress_color": "Colore avanzamento", "f.use_tool_colors": "Usa il colore del tool", "f.tool_colors": "Colori tool",
+    "f.range_start": "Inizio corsa (%)", "f.range_end": "Fine corsa (%)", "f.period_s": "Periodo (s)", "f.duration_s": "Durata (s)", "f.from": "Colore a caldo", "f.to": "Colore a freddo",
+    "f.low_temp": "Soglia (°C)", "f.fps": "Immagini al secondo", "f.poll_ms": "Lettura Moonraker (ms)", "f.poll_fast_ms": "Lettura veloce in stampa (ms)",
+    "f.moonraker_url": "Indirizzo Moonraker", "f.udp_port": "Porta UDP realtime", "h.moonraker": "Vuoto = automatico (SoC o SBC in tunneled)",
+    "o.fill": "Riempimento (termometro)", "o.fade": "Tono unico", "o.carriage": "Riflesso sul carrello", "o.progress": "Barra di avanzamento", "o.carriage_progress": "Barra + riflesso",
+    "o.solid": "Colore fisso", "o.x": "X", "o.y": "Y", "o.rainbow": "Arcobaleno", "o.pulse": "Pulsazione",
+    ok_check: "{name} · v{ver} · {count} LED · {ip}", bad_check: "Errore: {error}", auto_found: "Rilevati {count} LED"
+  },
+  en: {
+    printer: "Printer", offline: "Moonraker unreachable", wled_ok: "WLED", wled_bad: "WLED unreachable", wled_none: "WLED not set",
+    state: {idle:"idle", heating:"heating", ready:"ready", printing:"printing", paused:"paused", complete:"complete", cancelled:"cancelled", cooldown:"cooling down", error:"error", off:"off"},
+    ps: {standby:"standby", printing:"printing", paused:"paused", complete:"complete", cancelled:"cancelled", error:"error"},
+    testing: "Test running", stop_test: "Stop test", save: "Save", reset: "Reset to defaults",
+    dirty: "Unsaved changes", saved: "Saved", save_fail: "Save failed", reset_ask: "Reset all settings (except WLED)?",
+    check: "Check", checking: "Checking…", leds: "LEDs",
+    "t.heating": "Test hotend heating", "t.heating_bed": "Test bed heating", "t.ready": "Test ready", "t.printing": "Test printing",
+    "t.paused": "Test paused", "t.complete": "Test complete", "t.cancelled": "Test cancelled", "t.cooldown": "Test cooldown", "t.error": "Test error", "t.idle": "Test idle",
+    "c.wled": "WLED connection", "c.heating": "Heating", "c.ready": "Target reached", "c.printing": "Printing", "c.paused": "Paused",
+    "c.complete": "Print complete", "c.cancelled": "Print cancelled", "c.cooldown": "Cooldown", "c.error": "Error", "c.idle": "Idle", "c.advanced": "Advanced",
+    "d.wled": "Strip address and LED count. In WLED enable Config → Sync → Receive UDP realtime.",
+    "d.heating": "Before the print: white to red as the hotend climbs to target (orange for the bed).",
+    "d.ready": "All heaters at target, waiting for the print to start.",
+    "d.printing": "While printing: a bright glow follows the carriage along the strip.",
+    "d.complete": "After the last layer, then moves on to cooldown.", "d.cooldown": "Red to blue until the hotend drops below the threshold.",
+    "d.idle": "Soft colour when the printer is doing nothing.", "d.advanced": "Refresh rates and Moonraker address.",
+    "f.enabled": "Plugin enabled", "f.wled.host": "WLED host", "f.wled.led_count": "LED count", "f.wled.offset": "First LED used", "f.wled.reverse": "Reverse direction",
+    "f.wled.master_brightness": "Max brightness", "f.wled.idle_power_off_min": "Power off after (min)",
+    "h.led_count": "0 = automatic (read from WLED)", "h.idle_off": "0 = never. Turns the strip off after this many idle minutes.",
+    "f.mode": "Mode", "f.gradient": "Hotend gradient", "f.bed_gradient": "Bed gradient", "f.brightness": "Brightness", "f.bed_enabled": "Show the bed too",
+    "f.idle_heating": "Also outside prints", "f.color": "Colour", "f.breathe": "Slow breathing", "f.effect": "Effect", "f.axis": "Axis the carriage follows",
+    "f.invert": "Reverse direction", "f.base_color": "Base colour", "f.glow_color": "Glow colour", "f.base_brightness": "Base brightness", "f.glow_brightness": "Glow brightness",
+    "f.glow_width": "Glow width (LEDs)", "f.progress_color": "Progress colour", "f.use_tool_colors": "Use the tool colour", "f.tool_colors": "Tool colours",
+    "f.range_start": "Travel start (%)", "f.range_end": "Travel end (%)", "f.period_s": "Period (s)", "f.duration_s": "Duration (s)", "f.from": "Hot colour", "f.to": "Cold colour",
+    "f.low_temp": "Threshold (°C)", "f.fps": "Frames per second", "f.poll_ms": "Moonraker poll (ms)", "f.poll_fast_ms": "Fast poll while printing (ms)",
+    "f.moonraker_url": "Moonraker address", "f.udp_port": "UDP realtime port", "h.moonraker": "Empty = automatic (SoC, or SBC in tunneled)",
+    "o.fill": "Fill (thermometer)", "o.fade": "Single tone", "o.carriage": "Glow on the carriage", "o.progress": "Progress bar", "o.carriage_progress": "Bar + glow",
+    "o.solid": "Solid colour", "o.x": "X", "o.y": "Y", "o.rainbow": "Rainbow", "o.pulse": "Pulse",
+    ok_check: "{name} · v{ver} · {count} LEDs · {ip}", bad_check: "Error: {error}", auto_found: "{count} LEDs detected"
+  }
+};
+
+const COLORS = {heating:"#ff5a36", ready:"#ff0000", printing:"#ffffff", paused:"#ffa000", complete:"#00ff55", cancelled:"#ff3b30", cooldown:"#3a7bff", error:"#ff0000", idle:"#ffb36b", wled:"#8b97a6", advanced:"#8b97a6"};
+const CARDS = [
+  {id: "wled", open: true, fields: [
+    {p: "enabled", t: "check", key: "f.enabled"},
+    {p: "wled.host", t: "host", key: "f.wled.host"},
+    {p: "wled.led_count", t: "num", min: 0, max: 2000, key: "f.wled.led_count", hint: "h.led_count"},
+    {p: "wled.offset", t: "num", min: 0, max: 2000, key: "f.wled.offset"},
+    {p: "wled.reverse", t: "check", key: "f.wled.reverse"},
+    {p: "wled.master_brightness", t: "range", min: 1, max: 255, key: "f.wled.master_brightness"},
+    {p: "wled.idle_power_off_min", t: "num", min: 0, max: 1440, key: "f.wled.idle_power_off_min", hint: "h.idle_off"}]},
+  {id: "heating", base: "states.heating", tests: ["heating", "heating_bed"], open: true, fields: [
+    {p: "mode", t: "select", opts: ["fill", "fade"], key: "f.mode"},
+    {p: "gradient", t: "gradient", key: "f.gradient"},
+    {p: "brightness", t: "range", min: 1, max: 100, unit: "%", key: "f.brightness"},
+    {p: "bed_enabled", t: "check", key: "f.bed_enabled"},
+    {p: "bed_gradient", t: "gradient", key: "f.bed_gradient", when: c => c.states.heating.bed_enabled},
+    {p: "idle_heating", t: "check", key: "f.idle_heating"}]},
+  {id: "ready", base: "states.ready", tests: ["ready"], fields: [
+    {p: "enabled", t: "check", key: "f.enabled"},
+    {p: "color", t: "color", key: "f.color"},
+    {p: "brightness", t: "range", min: 1, max: 100, unit: "%", key: "f.brightness"},
+    {p: "breathe", t: "check", key: "f.breathe"}]},
+  {id: "printing", base: "states.printing", tests: ["printing"], open: true, fields: [
+    {p: "effect", t: "select", opts: ["carriage", "carriage_progress", "progress", "solid"], key: "f.effect"},
+    {p: "axis", t: "select", opts: ["x", "y"], key: "f.axis", when: c => c.states.printing.effect.startsWith("carriage")},
+    {p: "invert", t: "check", key: "f.invert", when: c => c.states.printing.effect.startsWith("carriage")},
+    {p: "use_tool_colors", t: "check", key: "f.use_tool_colors", when: c => c.states.printing.effect === "carriage"},
+    {p: "tool_colors", t: "colors", key: "f.tool_colors", when: c => c.states.printing.use_tool_colors && c.states.printing.effect === "carriage"},
+    {p: "base_color", t: "color", key: "f.base_color", when: c => c.states.printing.effect === "carriage" && !c.states.printing.use_tool_colors},
+    {p: "glow_color", t: "color", key: "f.glow_color", when: c => c.states.printing.effect !== "progress" && !(c.states.printing.use_tool_colors && c.states.printing.effect === "carriage")},
+    {p: "progress_color", t: "color", key: "f.progress_color", when: c => c.states.printing.effect.includes("progress")},
+    {p: "base_brightness", t: "range", min: 0, max: 100, unit: "%", key: "f.base_brightness", when: c => c.states.printing.effect.startsWith("carriage")},
+    {p: "glow_brightness", t: "range", min: 1, max: 100, unit: "%", key: "f.glow_brightness"},
+    {p: "glow_width", t: "range", min: 1, max: 60, key: "f.glow_width", when: c => c.states.printing.effect.startsWith("carriage")},
+    {p: "range_start", t: "range", min: 0, max: 100, unit: "%", key: "f.range_start", when: c => c.states.printing.effect.startsWith("carriage")},
+    {p: "range_end", t: "range", min: 0, max: 100, unit: "%", key: "f.range_end", when: c => c.states.printing.effect.startsWith("carriage")}]},
+  {id: "paused", base: "states.paused", tests: ["paused"], fields: [
+    {p: "enabled", t: "check", key: "f.enabled"}, {p: "color", t: "color", key: "f.color"},
+    {p: "brightness", t: "range", min: 1, max: 100, unit: "%", key: "f.brightness"},
+    {p: "period_s", t: "range", min: 0.5, max: 20, step: 0.5, key: "f.period_s"}]},
+  {id: "complete", base: "states.complete", tests: ["complete"], fields: [
+    {p: "enabled", t: "check", key: "f.enabled"},
+    {p: "effect", t: "select", opts: ["rainbow", "pulse", "solid"], key: "f.effect"},
+    {p: "color", t: "color", key: "f.color", when: c => c.states.complete.effect !== "rainbow"},
+    {p: "brightness", t: "range", min: 1, max: 100, unit: "%", key: "f.brightness"},
+    {p: "duration_s", t: "range", min: 1, max: 600, key: "f.duration_s"}]},
+  {id: "cancelled", base: "states.cancelled", tests: ["cancelled"], fields: [
+    {p: "enabled", t: "check", key: "f.enabled"}, {p: "color", t: "color", key: "f.color"},
+    {p: "brightness", t: "range", min: 1, max: 100, unit: "%", key: "f.brightness"},
+    {p: "duration_s", t: "range", min: 1, max: 60, key: "f.duration_s"}]},
+  {id: "cooldown", base: "states.cooldown", tests: ["cooldown"], fields: [
+    {p: "enabled", t: "check", key: "f.enabled"}, {p: "from", t: "color", key: "f.from"}, {p: "to", t: "color", key: "f.to"},
+    {p: "low_temp", t: "range", min: 25, max: 120, unit: "°C", key: "f.low_temp"},
+    {p: "brightness", t: "range", min: 1, max: 100, unit: "%", key: "f.brightness"}]},
+  {id: "error", base: "states.error", tests: ["error"], fields: [
+    {p: "enabled", t: "check", key: "f.enabled"}, {p: "color", t: "color", key: "f.color"},
+    {p: "brightness", t: "range", min: 1, max: 100, unit: "%", key: "f.brightness"}]},
+  {id: "idle", base: "states.idle", tests: ["idle"], fields: [
+    {p: "enabled", t: "check", key: "f.enabled"}, {p: "color", t: "color", key: "f.color"},
+    {p: "brightness", t: "range", min: 0, max: 100, unit: "%", key: "f.brightness"}]},
+  {id: "advanced", fields: [
+    {p: "moonraker_url", t: "text", key: "f.moonraker_url", hint: "h.moonraker", ph: "http://…:7125"},
+    {p: "wled.udp_port", t: "num", min: 1, max: 65535, key: "f.udp_port"},
+    {p: "engine.fps", t: "range", min: 5, max: 40, key: "f.fps"},
+    {p: "engine.poll_ms", t: "num", min: 250, max: 10000, key: "f.poll_ms"},
+    {p: "engine.poll_fast_ms", t: "num", min: 100, max: 2000, key: "f.poll_fast_ms"}]}
+];
+
+let cfg = null, defaults = null, dirty = false, lang = "en", live = null, checkInfo = null;
+const $ = (s, el = document) => el.querySelector(s);
+const clone = o => JSON.parse(JSON.stringify(o));
+const tr = (key, vars) => {
+  let v = (T[lang] && T[lang][key]) ?? T.en[key] ?? key;
+  if (vars) for (const k in vars) v = v.replace("{" + k + "}", vars[k]);
+  return v;
+};
+const get = (o, path) => path.split(".").reduce((a, k) => a && a[k], o);
+const setp = (o, path, val) => { const ks = path.split("."); const last = ks.pop(); ks.reduce((a, k) => a[k], o)[last] = val; };
+
+function pickLang() {
+  const pref = cfg ? cfg.language : "auto";
+  lang = pref === "auto" ? ((navigator.language || "en").toLowerCase().startsWith("it") ? "it" : "en") : pref;
+  document.documentElement.lang = lang;
+}
+function markDirty(on = true) {
+  dirty = on;
+  const m = $("#msg");
+  m.className = "msg" + (on ? " dirty" : "");
+  m.textContent = on ? tr("dirty") : "";
+  $("#save").disabled = !on;
+}
+function el(tag, attrs = {}, ...kids) {
+  const e = document.createElement(tag);
+  for (const k in attrs) {
+    if (k === "class") e.className = attrs[k]; else if (k.startsWith("on")) e.addEventListener(k.slice(2), attrs[k]);
+    else if (attrs[k] !== undefined && attrs[k] !== null) e.setAttribute(k, attrs[k]);
+  }
+  for (const kid of kids) if (kid != null) e.append(kid);
+  return e;
+}
+function gradCss(stops) { return "linear-gradient(90deg," + stops.join(",") + ")"; }
+
+function control(f, base) {
+  const path = base ? base + "." + f.p : f.p;
+  const val = get(cfg, path);
+  const change = v => { setp(cfg, path, v); markDirty(); };
+  const id = "f-" + path.replace(/\./g, "-");
+  const row = el("div", {class: "row"});
+  row.append(el("label", {for: id}, tr(f.key)));
+  const ctl = el("div", {class: "ctl"});
+  row.append(ctl);
+  if (f.t === "check") {
+    ctl.append(el("input", {type: "checkbox", id, ...(val ? {checked: ""} : {}), onchange: e => { change(e.target.checked); render(); }}));
+  } else if (f.t === "color") {
+    ctl.append(el("input", {type: "color", id, value: val, oninput: e => change(e.target.value)}));
+  } else if (f.t === "select") {
+    const s = el("select", {id, onchange: e => { change(e.target.value); render(); }});
+    for (const o of f.opts) s.append(el("option", {value: o, ...(o === val ? {selected: ""} : {})}, tr("o." + o)));
+    ctl.append(s);
+  } else if (f.t === "range") {
+    const out = el("span", {class: "val"}, String(val) + (f.unit || ""));
+    ctl.append(el("input", {type: "range", id, min: f.min, max: f.max, step: f.step || 1, value: val,
+      oninput: e => { const v = Number(e.target.value); out.textContent = v + (f.unit || ""); change(v); }}), out);
+  } else if (f.t === "num") {
+    ctl.append(el("input", {type: "number", id, min: f.min, max: f.max, value: val,
+      oninput: e => { if (e.target.value !== "") change(Number(e.target.value)); }}));
+  } else if (f.t === "text") {
+    ctl.append(el("input", {type: "text", id, value: val, placeholder: f.ph || "", class: "host", oninput: e => change(e.target.value.trim())}));
+  } else if (f.t === "host") {
+    ctl.append(el("input", {type: "text", id, value: val, placeholder: "wled.local / 192.168.1.50", class: "host", autocomplete: "off",
+      oninput: e => { change(e.target.value.trim()); checkInfo = null; }}));
+    ctl.append(el("button", {onclick: checkWled}, tr("check")));
+  } else if (f.t === "gradient") {
+    const bar = el("div", {class: "gradbar", style: "background:" + gradCss(val)});
+    const redraw = () => { bar.style.background = gradCss(val); };
+    val.forEach((c, i) => ctl.append(el("input", {type: "color", value: c, "aria-label": "stop " + (i + 1), oninput: e => { val[i] = e.target.value; redraw(); markDirty(); }})));
+    if (val.length < 6) ctl.append(el("button", {class: "small", "aria-label": "+", onclick: () => { val.push(val[val.length - 1]); markDirty(); render(); }}, "+"));
+    if (val.length > 2) ctl.append(el("button", {class: "small", "aria-label": "−", onclick: () => { val.pop(); markDirty(); render(); }}, "−"));
+    ctl.append(bar);
+  } else if (f.t === "colors") {
+    val.forEach((c, i) => ctl.append(el("span", {class: "val"}, "T" + i), el("input", {type: "color", value: c, oninput: e => { val[i] = e.target.value; markDirty(); }})));
+  }
+  const frag = document.createDocumentFragment();
+  frag.append(row);
+  let hint = f.hint ? tr(f.hint) : "";
+  let cls = "hint";
+  if (f.p === "wled.led_count") {
+    if (checkInfo && checkInfo.ok) { hint = tr("auto_found", {count: checkInfo.count}) + " — " + hint; }
+    else if (live && live.wled.count) hint = tr("auto_found", {count: live.wled.count}) + " — " + hint;
+  }
+  if (f.t === "host" && checkInfo) {
+    cls += checkInfo.ok ? " ok" : " bad";
+    hint = checkInfo.ok ? tr("ok_check", checkInfo) : tr("bad_check", checkInfo);
+  }
+  if (hint) frag.append(el("div", {class: cls, ...(f.t === "host" ? {id: "host-hint"} : {})}, hint));
+  return frag;
+}
+
+function render() {
+  pickLang();
+  $("#lang").value = cfg.language;
+  $("#save").textContent = tr("save");
+  $("#reset").textContent = tr("reset");
+  $("#stop-test").textContent = tr("stop_test");
+  const open = {};
+  document.querySelectorAll("#cards details").forEach(d => open[d.dataset.id] = d.open);
+  const root = $("#cards");
+  root.textContent = "";
+  for (const card of CARDS) {
+    const d = el("details", {class: "card", "data-id": card.id});
+    if (open[card.id] ?? card.open) d.open = true;
+    d.append(el("summary", {}, el("i", {class: "swatch", style: "background:" + (COLORS[card.id] || "#888")}), tr("c." + card.id)));
+    d.append(el("p", {class: "desc"}, tr("d." + card.id)));
+    const fields = el("div", {class: "fields"});
+    for (const f of card.fields) if (!f.when || f.when(cfg)) fields.append(control(f, card.base));
+    d.append(fields);
+    if (card.tests) {
+      const tests = el("div", {class: "tests"});
+      for (const s of card.tests) tests.append(el("button", {onclick: () => runTest(s)}, tr("t." + s)));
+      d.append(tests);
+    }
+    root.append(d);
+  }
+}
+
+async function api(path, body) {
+  const r = await fetch(path, body === undefined ? {} : {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify(body)});
+  if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error || r.statusText);
+  return r.json();
+}
+async function save() {
+  const m = $("#msg");
+  try {
+    const res = await api("/api/config", cfg);
+    cfg = res.config; markDirty(false); render();
+    m.className = "msg ok"; m.textContent = tr("saved");
+    return true;
+  } catch (e) { m.className = "msg bad"; m.textContent = tr("save_fail") + ": " + e.message; return false; }
+}
+async function runTest(state) {
+  if (dirty && !(await save())) return;
+  try { await api("/api/test", {state, seconds: 25}); poll(); } catch (e) { $("#msg").textContent = e.message; }
+}
+async function checkWled() {
+  const hint = $("#host-hint") || null;
+  if (hint) hint.textContent = tr("checking");
+  try { checkInfo = await api("/api/wled/check", {host: cfg.wled.host}); }
+  catch (e) { checkInfo = {ok: false, error: e.message}; }
+  render();
+}
+
+function drawStrip(hex) {
+  const c = $("#strip"), dpr = window.devicePixelRatio || 1;
+  const w = c.clientWidth, h = c.clientHeight;
+  if (c.width !== Math.round(w * dpr)) { c.width = Math.round(w * dpr); c.height = Math.round(h * dpr); }
+  const g = c.getContext("2d");
+  g.setTransform(dpr, 0, 0, dpr, 0, 0);
+  g.clearRect(0, 0, w, h);
+  const n = Math.floor(hex.length / 6) || 1, step = w / n, r = Math.max(1.5, Math.min(step, h) / 2 - 1.5);
+  for (let i = 0; i < n; i++) {
+    const col = "#" + (hex.substr(i * 6, 6) || "000000");
+    g.beginPath(); g.arc(step * (i + 0.5), h / 2, r, 0, 6.2832);
+    g.shadowColor = col; g.shadowBlur = col === "#000000" ? 0 : 8; g.fillStyle = col; g.fill();
+  }
+  g.shadowBlur = 0;
+}
+function pill(id, cls, text) {
+  const p = $(id); p.className = "pill " + cls; $("span", p).textContent = text;
+}
+function showLive(s) {
+  live = s;
+  drawStrip(s.frame || "");
+  $("#live-state").textContent = tr("state")[s.state] || s.state;
+  const p = s.printer, parts = [];
+  if (p.connected) {
+    const [ht, hg] = p.hotend, [bt, bg] = p.bed;
+    parts.push((tr("ps")[p.print_state] || p.print_state) + (p.print_state === "printing" ? " " + Math.round(p.progress * 100) + "%" : ""));
+    parts.push("H " + Math.round(ht) + (hg ? "→" + Math.round(hg) : "") + "°");
+    parts.push("B " + Math.round(bt) + (bg ? "→" + Math.round(bg) : "") + "°");
+  }
+  parts.push(s.n + " " + tr("leds"));
+  $("#live-meta").textContent = parts.join(" · ");
+  const stop = $("#stop-test");
+  stop.hidden = !s.testing;
+  pill("#pill-printer", p.connected ? "ok" : "bad", p.connected ? tr("printer") : tr("offline"));
+  if (!s.wled.host) pill("#pill-wled", "", tr("wled_none"));
+  else if (s.wled.ok) pill("#pill-wled", "ok", tr("wled_ok") + " " + (s.wled.name || s.wled.ip));
+  else pill("#pill-wled", "bad", tr("wled_bad"));
+}
+let timer = null;
+async function poll() {
+  clearTimeout(timer);
+  try { showLive(await api("/api/status")); } catch (e) { pill("#pill-printer", "bad", "—"); }
+  timer = setTimeout(poll, document.hidden ? 3000 : 400);
+}
+
+async function init() {
+  const res = await api("/api/config");
+  cfg = res.config; defaults = res.defaults;
+  render(); markDirty(false);
+  $("#lang").addEventListener("change", e => { cfg.language = e.target.value; markDirty(); render(); });
+  $("#save").addEventListener("click", save);
+  $("#reset").addEventListener("click", () => {
+    if (!confirm(tr("reset_ask"))) return;
+    const keep = clone(cfg.wled), lng = cfg.language;
+    cfg = clone(defaults); cfg.wled = Object.assign(clone(defaults.wled), {host: keep.host, led_count: keep.led_count, offset: keep.offset, reverse: keep.reverse, udp_port: keep.udp_port});
+    cfg.language = lng; markDirty(); render();
+  });
+  $("#stop-test").addEventListener("click", async () => { await api("/api/test/stop", {}); poll(); });
+  window.addEventListener("beforeunload", e => { if (dirty) { e.preventDefault(); e.returnValue = ""; } });
+  window.addEventListener("resize", () => live && drawStrip(live.frame || ""));
+  poll();
+}
+init().catch(e => { document.body.append(el("pre", {style: "padding:16px"}, "Error: " + e.message)); });
+</script>
+</body>
+</html>

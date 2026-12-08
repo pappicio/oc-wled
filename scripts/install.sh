@@ -1,0 +1,26 @@
+#!/bin/sh
+set -eu
+
+PLUGIN_DIR="${OC_PLUGIN_DIR:-$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)}"
+PYTHON="/usr/data/python-hf/bin/python3"
+DATA_DIR="/usr/data/opencreator/oc_wled_data"
+ICON="M12,2A7,7 0 0,0 5,9C5,11.38 6.19,13.47 8,14.74V17A1,1 0 0,0 9,18H15A1,1 0 0,0 16,17V14.74C17.81,13.47 19,11.38 19,9A7,7 0 0,0 12,2M9,21A1,1 0 0,0 10,22H14A1,1 0 0,0 15,21V20H9V21Z"
+
+echo "[OpenCreator WLED] Checking Python..."
+[ -x "$PYTHON" ] || { echo "[OpenCreator WLED] ERROR: Python not found: $PYTHON"; exit 1; }
+"$PYTHON" -c "import sys; assert sys.version_info >= (3, 8)" ||
+    { echo "[OpenCreator WLED] ERROR: Python 3.8+ required."; exit 1; }
+
+mkdir -p "$DATA_DIR"
+"$PYTHON" -I -m py_compile "$PLUGIN_DIR/app/wled_daemon.py" ||
+    { echo "[OpenCreator WLED] ERROR: plugin files are damaged."; exit 1; }
+
+# The web page and the Mainsail menu are read by the web server, not as root.
+chmod 755 "$PLUGIN_DIR" "$PLUGIN_DIR/web" 2>/dev/null || true
+chmod 644 "$PLUGIN_DIR"/web/* 2>/dev/null || true
+
+"$PYTHON" -I "$PLUGIN_DIR/scripts/oc_navi.py" add "OC WLED" 8790 "/" "$ICON" 92 ||
+    echo "[OpenCreator WLED] WARNING: Mainsail menu not changed."
+
+echo "[OpenCreator WLED] Settings: http://opencreatorsoc.local:8790/"
+echo "[OpenCreator WLED] In WLED enable Config > Sync Interfaces > Receive UDP realtime."
