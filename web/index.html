@@ -52,7 +52,13 @@ select:focus, input:focus, button:focus-visible { outline: 2px solid var(--accen
 .live-top { display: flex; flex-wrap: wrap; gap: 8px 14px; align-items: baseline; margin-bottom: 8px; }
 .live-top .state { font-weight: 650; text-transform: capitalize; }
 .live-top .meta { color: var(--muted); font-size: 13px; font-variant-numeric: tabular-nums; }
-.live-top button { margin-left: auto; }
+.live-top #stop-test { margin-left: auto; }
+.live-top #power { margin-left: 0; }
+.live-top #stop-test[hidden] + .bri { margin-left: auto; }
+.bri { display: inline-flex; align-items: center; gap: 8px; color: var(--muted); font-size: 13px; }
+.bri input { width: 120px; accent-color: var(--accent); }
+.bri b { color: var(--text); font-weight: 600; min-width: 3.5ch; font-variant-numeric: tabular-nums; }
+#power.off { background: var(--panel2); color: var(--text); border-color: var(--line); }
 canvas { display: block; width: 100%; height: 34px; border-radius: 6px; background: #05070a; }
 
 main { display: grid; grid-template-columns: repeat(auto-fit, minmax(340px, 1fr)); gap: 14px; margin-top: 16px; align-items: start; }
@@ -124,6 +130,8 @@ button.small { padding: 3px 9px; }
         <span class="state" id="live-state">—</span>
         <span class="meta" id="live-meta"></span>
         <button id="stop-test" hidden></button>
+        <label class="bri"><span id="bri-label"></span><input type="range" id="bri" min="1" max="100" step="1"><b id="bri-val"></b></label>
+        <button id="power" class="primary"></button>
       </div>
       <canvas id="strip" height="34"></canvas>
     </div>
@@ -140,6 +148,7 @@ button.small { padding: 3px 9px; }
 "use strict";
 const T = {
   it: {
+    power_on: "Accendi", power_off: "Spegni", bri: "Luminosità", strip_off: "strip spenta",
     printer: "Stampante", offline: "Moonraker non raggiungibile", wled_ok: "WLED", wled_bad: "WLED non raggiungibile", wled_none: "WLED non impostato",
     state: {idle:"a riposo", heating:"riscaldamento", ready:"pronta", printing:"stampa", paused:"pausa", complete:"finita", cancelled:"annullata", cooldown:"raffreddamento", error:"errore", off:"spenta"},
     ps: {standby:"fermo", printing:"in stampa", paused:"in pausa", complete:"finita", cancelled:"annullata", error:"errore"},
@@ -171,6 +180,7 @@ const T = {
     ok_check: "{name} · v{ver} · {count} LED · {ip}", bad_check: "Errore: {error}", auto_found: "Rilevati {count} LED"
   },
   en: {
+    power_on: "Turn on", power_off: "Turn off", bri: "Brightness", strip_off: "strip off",
     printer: "Printer", offline: "Moonraker unreachable", wled_ok: "WLED", wled_bad: "WLED unreachable", wled_none: "WLED not set",
     state: {idle:"idle", heating:"heating", ready:"ready", printing:"printing", paused:"paused", complete:"complete", cancelled:"cancelled", cooldown:"cooling down", error:"error", off:"off"},
     ps: {standby:"standby", printing:"printing", paused:"paused", complete:"complete", cancelled:"cancelled", error:"error"},
@@ -211,7 +221,6 @@ const CARDS = [
     {p: "wled.led_count", t: "num", min: 0, max: 2000, key: "f.wled.led_count", hint: "h.led_count"},
     {p: "wled.offset", t: "num", min: 0, max: 2000, key: "f.wled.offset"},
     {p: "wled.reverse", t: "check", key: "f.wled.reverse"},
-    {p: "wled.master_brightness", t: "range", min: 1, max: 255, key: "f.wled.master_brightness"},
     {p: "wled.idle_power_off_min", t: "num", min: 0, max: 1440, key: "f.wled.idle_power_off_min", hint: "h.idle_off"}]},
   {id: "heating", base: "states.heating", tests: ["heating", "heating_bed"], open: true, fields: [
     {p: "mode", t: "select", opts: ["fill", "fade"], key: "f.mode"},
@@ -367,6 +376,8 @@ function render() {
   $("#save").textContent = tr("save");
   $("#reset").textContent = tr("reset");
   $("#stop-test").textContent = tr("stop_test");
+  $("#bri-label").textContent = tr("bri");
+  if (live) showLive(live);
   const open = {};
   document.querySelectorAll("#cards details").forEach(d => open[d.dataset.id] = d.open);
   const root = $("#cards");
@@ -445,6 +456,13 @@ function showLive(s) {
   }
   parts.push(s.n + " " + tr("leds"));
   $("#live-meta").textContent = parts.join(" · ");
+  const off = !!s.wled.manual_off;
+  const pw = $("#power");
+  pw.textContent = off ? tr("power_on") : tr("power_off");
+  pw.className = off ? "primary" : "off";
+  if (off) $("#live-state").textContent += " (" + tr("strip_off") + ")";
+  if (!briBusy) { $("#bri").value = s.wled.brightness; }
+  $("#bri-val").textContent = (briBusy ? $("#bri").value : s.wled.brightness) + "%";
   const stop = $("#stop-test");
   stop.hidden = !s.testing;
   pill("#pill-printer", p.connected ? "ok" : "bad", p.connected ? tr("printer") : tr("offline"));
@@ -452,7 +470,7 @@ function showLive(s) {
   else if (s.wled.ok) pill("#pill-wled", "ok", tr("wled_ok") + " " + (s.wled.name || s.wled.ip));
   else pill("#pill-wled", "bad", tr("wled_bad"));
 }
-let timer = null;
+let timer = null, briBusy = false, briTimer = null;
 async function poll() {
   clearTimeout(timer);
   try { showLive(await api("/api/status")); } catch (e) { pill("#pill-printer", "bad", "—"); }
@@ -470,6 +488,15 @@ async function init() {
     const keep = clone(cfg.wled), lng = cfg.language;
     cfg = clone(defaults); cfg.wled = Object.assign(clone(defaults.wled), {host: keep.host, led_count: keep.led_count, offset: keep.offset, reverse: keep.reverse, udp_port: keep.udp_port});
     cfg.language = lng; markDirty(); render();
+  });
+  $("#power").addEventListener("click", async () => { await api("/api/power", {on: "toggle"}); poll(); });
+  $("#bri").addEventListener("input", e => {
+    briBusy = true; $("#bri-val").textContent = e.target.value + "%";
+    clearTimeout(briTimer);
+    briTimer = setTimeout(async () => {
+      try { await api("/api/brightness", {value: Number(e.target.value)}); } catch (_) {}
+      briBusy = false; if (!dirty) { const r = await api("/api/config"); cfg.wled.master_brightness = r.config.wled.master_brightness; }
+    }, 250);
   });
   $("#stop-test").addEventListener("click", async () => { await api("/api/test/stop", {}); poll(); });
   window.addEventListener("beforeunload", e => { if (dirty) { e.preventDefault(); e.returnValue = ""; } });

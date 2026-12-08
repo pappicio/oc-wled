@@ -9,6 +9,13 @@ Drives a WiFi WLED strip (any LED count, auto-detected) from the printer state.
 
 Settings page: `http://opencreatorsoc.local:8790/` (also in the Mainsail menu as "OC WLED"). Every state has a Test button.
 
+## On/off and brightness
+Web page: power button and brightness slider at the top. Mainsail macros (added to `my-printer.cfg`, also on the SBC in tunneled mode):
+
+    WLED_ON   WLED_OFF   WLED_TOGGLE   WLED_BRIGHTNESS BRIGHTNESS=1..100
+
+Manual "off" survives restarts and keeps the strip dark until you turn it on again.
+
 ## Install
     oc-plugin install <repo-url>
 

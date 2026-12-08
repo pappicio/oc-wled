@@ -347,6 +347,21 @@ class EndToEnd(unittest.TestCase):
                     {"wled": {"host": "127.0.0.1", "led_count": 50}}).encode(), method="POST")
                 self.assertEqual(json.load(urllib.request.urlopen(req))["config"]["wled"]["led_count"], 50)
                 self.assertEqual(wled_daemon.cfgmod.load(os.path.join(tmp, "config.json"))["wled"]["led_count"], 50)
+                # manual power + brightness (macros / web page)
+                post = lambda path, body: json.load(urllib.request.urlopen(
+                    urllib.request.Request(base + path, data=json.dumps(body).encode(), method="POST")))
+                self.assertEqual(post("/api/power", {"on": "off"})["on"], False)
+                time.sleep(1.0)
+                st = json.load(urllib.request.urlopen(base + "/api/status"))
+                self.assertTrue(st["wled"]["manual_off"])
+                self.assertIn({"on": False}, states)
+                self.assertTrue(json.load(open(os.path.join(tmp, "state.json")))["off"])
+                self.assertEqual(post("/api/power", {"on": "toggle"})["on"], True)
+                post("/api/brightness", {"value": 50})
+                time.sleep(1.0)
+                st = json.load(urllib.request.urlopen(base + "/api/status"))
+                self.assertEqual((st["wled"]["manual_off"], st["wled"]["brightness"]), (False, 50))
+                self.assertIn({"on": True, "bri": 128}, states)
                 # check endpoint rejects non-LAN and bad hosts
                 for host, ok in (("8.8.8.8", False), ("a b", False)):
                     req = urllib.request.Request(base + "/api/wled/check",

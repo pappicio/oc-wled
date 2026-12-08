@@ -19,7 +19,7 @@ from moonraker import MoonrakerClient  # noqa: E402
 from netutil import is_lan  # noqa: E402
 from wled import WledLink  # noqa: E402
 
-VERSION = "0.1.0"
+VERSION = "0.2.0"
 MAX_BODY = 64 * 1024
 INFO_EVERY = 15.0
 
@@ -31,6 +31,12 @@ def log(message):
 class Daemon:
     def __init__(self, data_dir, web_dir):
         self.cfg_path = os.path.join(data_dir, "config.json")
+        self.state_path = os.path.join(data_dir, "state.json")
+        try:
+            with open(self.state_path, encoding="utf-8") as handle:
+                self.manual_off = bool(json.load(handle).get("off", False))
+        except (OSError, ValueError, AttributeError):
+            self.manual_off = False
         self.web_dir = web_dir
         self.cfg = cfgmod.load(self.cfg_path)
         self.engine = Engine(self.cfg)
@@ -62,6 +68,26 @@ class Daemon:
         self.applied_power = self.applied_master = None
         self.wake.set()
         return new
+
+    def set_power(self, on):
+        """Manual on/off (survives restarts); off keeps the strip dark whatever the printer does."""
+        self.manual_off = not on
+        try:
+            os.makedirs(os.path.dirname(self.state_path), exist_ok=True)
+            tmp = self.state_path + ".tmp"
+            with open(tmp, "w", encoding="utf-8") as handle:
+                json.dump({"off": self.manual_off}, handle)
+            os.replace(tmp, self.state_path)
+        except OSError as exc:
+            log("cannot save power state: %s" % exc)
+        self.wake.set()
+
+    def set_brightness(self, percent):
+        """Master brightness in percent (1-100), stored as WLED's 1-255."""
+        percent = min(100.0, max(1.0, float(percent)))
+        new = json.loads(json.dumps(self.cfg))
+        new["wled"]["master_brightness"] = max(1, round(percent * 255 / 100))
+        self.set_config(new)
 
     # ----- worker threads ------------------------------------------------------------
     def poll_loop(self):
@@ -114,6 +140,7 @@ class Daemon:
         while not self.stop.is_set():
             started = time.monotonic()
             state, frame, power = self.engine.render()
+            power = power and not self.manual_off
             if power != self.desired_power:
                 self.desired_power = power
                 self.wake.set()
@@ -164,6 +191,8 @@ class Daemon:
                 "version": info.get("ver", ""),
                 "count": info.get("leds", {}).get("count", 0),
                 "power": self.applied_power,
+                "manual_off": self.manual_off,
+                "brightness": round(self.cfg["wled"]["master_brightness"] * 100 / 255),
             },
         }
 
@@ -247,6 +276,15 @@ def make_handler(daemon):
                         progress = fx.clamp(float(progress))
                     daemon.engine.set_override(str(data.get("state", "")), progress,
                                                min(120.0, max(1.0, float(data.get("seconds", 20)))))
+                    return self._send(200, {"ok": True})
+                if path == "/api/power":
+                    on = data.get("on")
+                    if on is None or on == "toggle":
+                        on = daemon.manual_off
+                    daemon.set_power(on in (True, 1, "1", "true", "on"))
+                    return self._send(200, {"ok": True, "on": not daemon.manual_off})
+                if path == "/api/brightness":
+                    daemon.set_brightness(float(data.get("value")))
                     return self._send(200, {"ok": True})
                 if path == "/api/test/stop":
                     daemon.engine.clear_override()
