@@ -39,3 +39,6 @@ sh "$PLUGIN_DIR/scripts/install_sbc.sh" || true
 
 echo "[OpenCreator WLED] Settings: http://opencreatorsoc.local:8790/"
 echo "[OpenCreator WLED] In WLED enable Config > Sync Interfaces > Receive UDP realtime."
+
+# After an update the old daemon keeps running: stop it, the supervisor starts the new one.
+pkill -f "app/wled_daemon.py" 2>/dev/null || true

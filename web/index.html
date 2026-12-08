@@ -149,7 +149,7 @@ button.small { padding: 3px 9px; }
 const T = {
   it: {
     power_on: "Accendi", power_off: "Spegni", bri: "Luminosità", strip_off: "strip spenta",
-    printer: "Stampante", offline: "Moonraker non raggiungibile", wled_ok: "WLED", wled_bad: "WLED non raggiungibile", wled_none: "WLED non impostato",
+    restart: "riavvia il servizio dopo l'aggiornamento", printer: "Stampante", offline: "Moonraker non raggiungibile", wled_ok: "WLED", wled_bad: "WLED non raggiungibile", wled_none: "WLED non impostato",
     state: {idle:"a riposo", heating:"riscaldamento", ready:"pronta", printing:"stampa", paused:"pausa", complete:"finita", cancelled:"annullata", cooldown:"raffreddamento", error:"errore", off:"spenta"},
     ps: {standby:"fermo", printing:"in stampa", paused:"in pausa", complete:"finita", cancelled:"annullata", error:"errore"},
     testing: "Prova in corso", stop_test: "Ferma prova", save: "Salva", reset: "Ripristina predefiniti",
@@ -181,7 +181,7 @@ const T = {
   },
   en: {
     power_on: "Turn on", power_off: "Turn off", bri: "Brightness", strip_off: "strip off",
-    printer: "Printer", offline: "Moonraker unreachable", wled_ok: "WLED", wled_bad: "WLED unreachable", wled_none: "WLED not set",
+    restart: "restart the service after the update", printer: "Printer", offline: "Moonraker unreachable", wled_ok: "WLED", wled_bad: "WLED unreachable", wled_none: "WLED not set",
     state: {idle:"idle", heating:"heating", ready:"ready", printing:"printing", paused:"paused", complete:"complete", cancelled:"cancelled", cooldown:"cooling down", error:"error", off:"off"},
     ps: {standby:"standby", printing:"printing", paused:"paused", complete:"complete", cancelled:"cancelled", error:"error"},
     testing: "Test running", stop_test: "Stop test", save: "Save", reset: "Reset to defaults",
@@ -456,6 +456,9 @@ function showLive(s) {
   }
   parts.push(s.n + " " + tr("leds"));
   $("#live-meta").textContent = parts.join(" · ");
+  const old = s.wled.brightness === undefined;   // old daemon still running after an update
+  $("#power").hidden = old; $(".bri").hidden = old;
+  if (old) { $("#live-state").textContent += " — " + tr("restart"); }
   const off = !!s.wled.manual_off;
   const pw = $("#power");
   pw.textContent = off ? tr("power_on") : tr("power_off");

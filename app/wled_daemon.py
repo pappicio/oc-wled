@@ -19,7 +19,7 @@ from moonraker import MoonrakerClient  # noqa: E402
 from netutil import is_lan  # noqa: E402
 from wled import WledLink  # noqa: E402
 
-VERSION = "0.2.0"
+VERSION = "0.2.1"
 MAX_BODY = 64 * 1024
 INFO_EVERY = 15.0
 
