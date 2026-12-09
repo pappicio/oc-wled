@@ -211,10 +211,31 @@ class Logic(unittest.TestCase):
         e.update_status(Status(connected=False))
         self.assertEqual(settle(e, c)[0], "idle")
 
-    def test_disabled_heating_shows_printing(self):
-        e, c = make_engine(states__heating__enabled=False, states__ready__enabled=False)
-        e.update_status(status(print_state="printing", extruders={"extruder": (25.0, 220.0)}))
-        self.assertEqual(settle(e, c)[0], "printing")
+    def test_disabled_state_uses_fallback(self):
+        hot = status(print_state="printing", extruders={"extruder": (25.0, 220.0)})
+        # strip off
+        e, c = make_engine(states__heating__enabled=False)
+        e.update_status(hot)
+        st, frame, _ = settle(e, c)
+        self.assertEqual(st, "heating")
+        self.assertTrue(all(px == (0, 0, 0) for px in frame))
+        # fixed colour at 50 %
+        e, c = make_engine(states__heating__enabled=False, states__heating__fallback_off=False,
+                           states__heating__fallback_color="#ff0000", states__heating__fallback_brightness=50)
+        e.update_status(hot)
+        st, frame, _ = settle(e, c)
+        self.assertTrue(120 <= frame[0][0] <= 135 and frame[0][1] == 0)
+        # test button still shows the real effect
+        e.set_override("heating", 0.5, 10)
+        st, frame, _ = settle(e, c, 0.6)
+        self.assertTrue(any(px[1] > 0 for px in frame))
+
+    def test_disabled_printing_idle(self):
+        e, c = make_engine(states__printing__enabled=False, states__idle__enabled=False)
+        e.update_status(status(print_state="printing", filament_used=5.0))
+        self.assertTrue(all(px == (0, 0, 0) for px in settle(e, c)[1]))
+        e.update_status(status())
+        self.assertTrue(all(px == (0, 0, 0) for px in settle(e, c)[1]))
 
     def test_idle_power_off(self):
         e, c = make_engine(wled__idle_power_off_min=1)

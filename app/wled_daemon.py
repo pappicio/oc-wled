@@ -19,7 +19,7 @@ from moonraker import MoonrakerClient  # noqa: E402
 from netutil import is_lan  # noqa: E402
 from wled import WledLink  # noqa: E402
 
-VERSION = "0.2.1"
+VERSION = "0.3.0"
 MAX_BODY = 64 * 1024
 INFO_EVERY = 15.0
 
@@ -123,6 +123,7 @@ class Daemon:
                     if self.info_ok:
                         log("WLED unreachable: %s" % exc)
                     self.info_ok = False
+                    self.last_info = now - INFO_EVERY + 2.0   # retry in ~2 s, not 15
             if not self.info_ok:
                 continue
             power, master = self.desired_power, wled["master_brightness"]

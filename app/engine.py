@@ -157,9 +157,9 @@ class Engine:
         heat = None
         if ps == "printing" or states["heating"]["idle_heating"]:
             heat = self._heating(s)
-        if heat and heat[0] in ("hotend", "bed") and self._enabled("heating"):
+        if heat and heat[0] in ("hotend", "bed"):
             return "heating", {"kind": heat[0], "p": heat[1]}
-        if heat and heat[0] == "ready" and self._enabled("ready"):
+        if heat and heat[0] == "ready":
             return "ready", {}
         if ps == "printing":
             return "printing", {"p": s.progress}
@@ -170,7 +170,7 @@ class Engine:
         hottest = max((t for t, _ in s.extruders.values()), default=0.0)
         targets = any(g > 0 for _, g in s.extruders.values())
         low = states["cooldown"]["low_temp"]
-        if self._enabled("cooldown") and not targets and hottest > low:
+        if not targets and hottest > low:
             if not self._cooling:
                 self._cooling, self._cool_peak = True, max(hottest, low + 10.0)
             self._cool_peak = max(self._cool_peak, hottest)
@@ -227,6 +227,14 @@ class Engine:
         return fx.carriage(n, self._pos, base, glow, base_level, glow_level, st["glow_width"])
 
     def _draw(self, state, info, now, dt, n):
+        st = self.cfg["states"].get(state)
+        if st and "fallback_off" in st and not st["enabled"] and not info.get("test"):
+            if st["fallback_off"]:
+                return fx.solid(n, (0, 0, 0))
+            return fx.solid(n, hex_to_rgb(st["fallback_color"]), st["fallback_brightness"] / 100.0)
+        return self._draw_effect(state, info, now, dt, n)
+
+    def _draw_effect(self, state, info, now, dt, n):
         states = self.cfg["states"]
         if state == "heating":
             st = states["heating"]
@@ -262,8 +270,6 @@ class Engine:
             st = states["error"]
             return fx.breathe(n, hex_to_rgb(st["color"]), self._level(st), now, 1.5)
         st = states["idle"]
-        if not st["enabled"]:
-            return fx.solid(n, (0, 0, 0))
         return fx.solid(n, hex_to_rgb(st["color"]), self._level(st))
 
     def _power(self, state, now):

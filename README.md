@@ -9,6 +9,9 @@ Drives a WiFi WLED strip (any LED count, auto-detected) from the printer state.
 
 Settings page: `http://opencreatorsoc.local:8790/` (also in the Mainsail menu as "OC WLED"). Every state has a Test button.
 
+## Enable / disable each effect
+Every state has an "Effect enabled" checkbox. When unchecked, the effect is greyed out and the strip is either off ("Strip off") or shows a fixed colour and brightness of your choice.
+
 ## On/off and brightness
 Web page: power button and brightness slider at the top. Mainsail macros (added to `my-printer.cfg`, also on the SBC in tunneled mode):
 

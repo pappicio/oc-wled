@@ -66,6 +66,13 @@ DEFAULTS = {
     },
 }
 
+# States whose effect can be switched off: strip dark (fallback_off) or a fixed colour/brightness.
+FALLBACK_STATES = ("idle", "heating", "ready", "printing", "paused", "cooldown", "error")
+DEFAULTS["states"]["printing"]["enabled"] = True
+for _name in FALLBACK_STATES:
+    DEFAULTS["states"][_name].update(
+        {"fallback_off": True, "fallback_color": "#ffffff", "fallback_brightness": 50})
+
 LIMITS = {
     "wled.udp_port": (1, 65535),
     "wled.led_count": (0, 2000),
@@ -93,6 +100,8 @@ LIMITS = {
     "states.cooldown.low_temp": (25, 120),
     "states.error.brightness": (1, 100),
 }
+for _name in FALLBACK_STATES:
+    LIMITS["states.%s.fallback_brightness" % _name] = (1, 100)
 
 CHOICES = {
     "language": ("auto", "it", "en"),
