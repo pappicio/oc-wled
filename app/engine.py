@@ -62,21 +62,36 @@ class Engine:
             if status.connected:
                 self._track_heaters(status)
 
-    def set_override(self, state, progress=None, seconds=20.0):
+    def set_override(self, state, progress=None, seconds=20.0, motion=None):
         if state not in TEST_STATES:
             raise ValueError("unknown state")
+        if motion not in (None, "x", "y", "diagonal"):
+            raise ValueError("unknown carriage test motion")
         with self.lock:
-            self.override = {"state": state, "progress": progress,
+            self.override = {"state": state, "progress": progress, "motion": motion,
                              "start": self.clock(), "until": self.clock() + float(seconds)}
 
     def clear_override(self):
         with self.lock:
             self.override = None
 
-    def wants_fast_poll(self):
+    def poll_interval_ms(self):
+        """Polling cadence independent from render FPS."""
         with self.lock:
-            return self.state == "printing" and \
-                self.cfg["states"]["printing"]["effect"] in ("carriage", "carriage_progress")
+            engine = self.cfg["engine"]
+            printing = self.cfg["states"]["printing"]
+            follows = (
+                self.state in ("printing", "idle") and
+                printing["effect"] in ("carriage", "carriage_progress")
+            )
+            if follows:
+                return engine.get("poll_carriage_ms", 100)
+            if self.state == "printing":
+                return engine.get("poll_fast_ms", 200)
+            return engine.get("poll_ms", 600)
+
+    def wants_fast_poll(self):
+        return self.poll_interval_ms() <= 200
 
     # ----- heaters ------------------------------------------------------------------
     def _track_heaters(self, status):
@@ -131,7 +146,7 @@ class Engine:
                 return "heating", {"kind": "bed", "p": progress, "test": True}
             if name == "cooldown":
                 return "cooldown", {"norm": 1.0 - progress, "test": True}
-            return name, {"p": progress, "test": True}
+            return name, {"p": progress, "test": True, "motion": ov.get("motion")}
 
         s = self.status
         if not s.connected:
@@ -185,36 +200,93 @@ class Engine:
     def _carriage_u(self, now, dt, status, st):
         ov = self.override
         if ov and ov["state"] == "printing":
-            u = 0.5 - 0.5 * math.cos(2.0 * math.pi * (now - ov["start"]) / 6.0)
-        elif status.pos is not None and status.connected:
-            axis = 0 if st["axis"] == "x" else 1
-            low, high = status.axis_min[axis], status.axis_max[axis]
-            u = fx.clamp((status.pos[axis] - low) / max(1e-6, high - low))
+            motion = ov.get("motion")
+            if motion == "x" and st["axis"] == "y":
+                u = 0.5
+            elif motion == "y" and st["axis"] == "x":
+                u = 0.5
+            else:
+                u = 0.5 - 0.5 * math.cos(2.0 * math.pi * (now - ov["start"]) / 6.0)
+        elif status.connected:
+            if (status.pos is not None
+                    and "x" in status.homed_axes
+                    and "y" in status.homed_axes):
+                axis = 0 if st["axis"] == "x" else 1
+                axis_name = "x" if axis == 0 else "y"
+                limit = float(st.get("max_x" if axis == 0 else "max_y", 256))
+                position = float(status.pos[axis])
+                raw_u = fx.clamp(position / max(1e-6, limit))
+                min_offset = float(st.get(axis_name + "_min_offset_adjust", 0))
+                max_offset = float(st.get(axis_name + "_max_offset_adjust", 0))
+                offset = min_offset + (max_offset - min_offset) * raw_u
+                u = fx.clamp((position + offset) / max(1e-6, limit))
+            else:
+                u = 0.5
         else:
             u = fx.clamp(status.progress)
         if st["invert"]:
             u = 1.0 - u
         return u
 
-    def _draw_printing(self, n, info, now, dt):
+    def _draw_printing(self, n, info, now, dt, background=None, background_brightness=None):
         st = self.cfg["states"]["printing"]
         s = self.status
         base, glow = hex_to_rgb(st["base_color"]), hex_to_rgb(st["glow_color"])
-        if st["use_tool_colors"] and not info.get("test"):
+        if background is not None:
+            base = hex_to_rgb(background)
+        if background is None and st["use_tool_colors"] and not info.get("test"):
             name = s.active_extruder
             index = int(name[8:]) if name[8:].isdigit() else 0
             if name.startswith("extruder") and index < len(st["tool_colors"]):
-                base = glow = hex_to_rgb(st["tool_colors"][index])
+                base = hex_to_rgb(st["tool_colors"][index])
         progress = info.get("p", 0.0)
         if info.get("test"):
             progress = ((now - self.override["start"]) % 12.0) / 12.0
-        base_level = st["base_brightness"] / 100.0
+        base_level = (st["base_brightness"] if background_brightness is None else background_brightness) / 100.0
         glow_level = st["glow_brightness"] / 100.0
         effect = st["effect"]
+        carriage_glow = hex_to_rgb(st.get("secondary_color", "#0000ff")) if glow == base else glow
         if effect == "solid":
             return fx.solid(n, glow, glow_level)
         if effect == "progress":
             return fx.progress_bar(n, progress, hex_to_rgb(st["progress_color"]), glow_level)
+        if st.get("segments_enabled"):
+            # Three virtual regions inside one physical WLED segment.
+            # X1 and X2 share the X direction; Y has its own direction.
+            frame = fx.solid(n, base, base_level)
+            if effect == "carriage_progress":
+                frame = fx.progress_bar(n, progress, hex_to_rgb(st["progress_color"]), base_level)
+            axis_u = {
+                "x": self._carriage_u(now, dt, s, dict(st, axis="x", invert=False)),
+                "y": self._carriage_u(now, dt, s, dict(st, axis="y", invert=False)),
+            }
+            for name, axis, reverse in (("x1", "x", st.get("reverse_x", False)),
+                                        ("y", "y", st.get("reverse_y", False)),
+                                        ("x2", "x", st.get("reverse_x", False))):
+                seg = st.get("segments", {}).get(name, {})
+                if not seg.get("enabled", False):
+                    continue
+                start = max(0, min(n, int(seg.get("start", 0))))
+                count = max(0, min(n - start, int(seg.get("count", 0))))
+                if count <= 0:
+                    continue
+                u = 1.0 - axis_u[axis] if reverse else axis_u[axis]
+                local_target = u * max(0, count - 1)
+                key = "_pos_" + name
+                old_pos = getattr(self, key, None)
+                if old_pos is None or dt <= 0 or dt > 1.0:
+                    pos = local_target
+                else:
+                    pos = old_pos + (local_target - old_pos) * (1.0 - math.exp(-dt * 10.0))
+                setattr(self, key, pos)
+                if effect == "carriage_progress":
+                    part = fx.carriage_progress(count, pos, progress, hex_to_rgb(st["progress_color"]),
+                                                glow, base_level, glow_level, st["glow_width"])
+                else:
+                    part = fx.carriage(count, pos, base, carriage_glow, base_level, st["glow_width"])
+                frame[start:start + count] = part
+            return frame
+
         u = self._carriage_u(now, dt, s, st)
         target = (st["range_start"] / 100.0 + u * (st["range_end"] - st["range_start"]) / 100.0) * (n - 1)
         if self._pos is None or dt <= 0 or dt > 1.0:
@@ -224,7 +296,7 @@ class Engine:
         if effect == "carriage_progress":
             return fx.carriage_progress(n, self._pos, progress, hex_to_rgb(st["progress_color"]),
                                         glow, base_level, glow_level, st["glow_width"])
-        return fx.carriage(n, self._pos, base, glow, base_level, glow_level, st["glow_width"])
+        return fx.carriage(n, self._pos, base, carriage_glow, base_level, st["glow_width"])
 
     def _draw(self, state, info, now, dt, n):
         st = self.cfg["states"].get(state)
@@ -270,6 +342,13 @@ class Engine:
             st = states["error"]
             return fx.breathe(n, hex_to_rgb(st["color"]), self._level(st), now, 1.5)
         st = states["idle"]
+        printing = states["printing"]
+        if (printing["effect"] == "carriage"
+                and self.status.connected
+                and self.status.pos is not None
+                and "x" in self.status.homed_axes
+                and "y" in self.status.homed_axes):
+            return self._draw_printing(n, {"p": 0.0}, now, dt, st["color"], st["brightness"])
         return fx.solid(n, hex_to_rgb(st["color"]), self._level(st))
 
     def _power(self, state, now):
@@ -301,6 +380,12 @@ class Engine:
                     self._fade_from = None
                 else:
                     frame = fx.blend(self._fade_from, frame, t)
+            state_cfg = self.cfg["states"].get(state, {})
+            strip_forced_off = (
+                state_cfg.get("fallback_off", False)
+                and not state_cfg.get("enabled", True)
+                and not info.get("test")
+            )
             self._out = frame
             self.state = state
             return state, frame, self._power(state, now)

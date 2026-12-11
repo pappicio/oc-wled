@@ -54,15 +54,14 @@ def heating_fill(n, progress, stops, level):
     return out
 
 
-def carriage(n, pos, base, glow, base_level, glow_level, width):
-    """Dim base colour with a bright glow centred on LED position pos."""
+def carriage(n, pos, base, glow, base_level, width):
+    """Keep the background unchanged and bring the carriage highlight to 100%."""
     sigma = max(0.5, width / 2.5)
-    base = scale(base, base_level)
-    glow = scale(glow, glow_level)
+    background = scale(base, base_level)
     out = []
     for i in range(n):
         k = math.exp(-0.5 * ((i - pos) / sigma) ** 2)
-        out.append(mix(base, glow, k))
+        out.append(mix(background, glow, k))
     return out
 
 

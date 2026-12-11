@@ -95,9 +95,8 @@ class Daemon:
             status = self.moon.fetch()
             self.moon_status = status
             self.engine.update_status(status)
-            engine = self.cfg["engine"]
-            fast = self.engine.wants_fast_poll()
-            self.stop.wait((engine["poll_fast_ms"] if fast else engine["poll_ms"]) / 1000.0)
+            interval_ms = self.engine.poll_interval_ms()
+            self.stop.wait(interval_ms / 1000.0)
 
     def control_loop(self):
         """WLED JSON API: LED count detection, power and master brightness."""
@@ -275,8 +274,12 @@ def make_handler(daemon):
                     progress = data.get("progress")
                     if progress is not None:
                         progress = fx.clamp(float(progress))
+                    motion = data.get("motion")
+                    if motion not in (None, "x", "y", "diagonal"):
+                        raise ValueError("unknown carriage test motion")
                     daemon.engine.set_override(str(data.get("state", "")), progress,
-                                               min(120.0, max(1.0, float(data.get("seconds", 20)))))
+                                               min(120.0, max(1.0, float(data.get("seconds", 20)))),
+                                               motion=motion)
                     return self._send(200, {"ok": True})
                 if path == "/api/power":
                     on = data.get("on")

@@ -174,6 +174,111 @@ class Logic(unittest.TestCase):
         self.assertAlmostEqual(peaks[1], 32, delta=2)
         self.assertGreater(peaks[2], n - 4)
 
+    def test_three_virtual_carriage_segments_follow_x_and_y(self):
+        e, c = make_engine(states__printing__segments_enabled=True,
+                           states__printing__segments__x1__start=0,
+                           states__printing__segments__x1__count=20,
+                           states__printing__segments__y__start=22,
+                           states__printing__segments__y__count=20,
+                           states__printing__segments__x2__start=44,
+                           states__printing__segments__x2__count=20)
+        n = 65
+        e.update_status(status(print_state="printing", filament_used=10.0, pos=(0.0, 0.0, 5.0),
+                               axis_min=(0, 0, 0), axis_max=(250, 250, 250)))
+        _, frame, _ = settle(e, c, 2.0)
+        peak = lambda a, b: max(range(a, b), key=lambda i: frame[i][0])
+        self.assertLess(peak(0, 20), 3)
+        self.assertLess(peak(22, 42), 25)
+        self.assertLess(peak(44, 64), 47)
+
+    def test_virtual_y_segment_tracks_y_while_both_x_segments_track_x(self):
+        e, c = make_engine(states__printing__segments_enabled=True,
+                           states__printing__segments__x1__start=0,
+                           states__printing__segments__x1__count=20,
+                           states__printing__segments__y__start=22,
+                           states__printing__segments__y__count=20,
+                           states__printing__segments__x2__start=44,
+                           states__printing__segments__x2__count=20)
+        e.update_status(status(print_state="printing", filament_used=10.0, pos=(0.0, 250.0, 5.0),
+                               axis_min=(0, 0, 0), axis_max=(250, 250, 250)))
+        _, frame, _ = settle(e, c, 2.0)
+        self.assertLess(max(range(0, 20), key=lambda i: frame[i][0]), 3)
+        self.assertGreater(max(range(22, 42), key=lambda i: frame[i][0]), 38)
+        self.assertLess(max(range(44, 64), key=lambda i: frame[i][0]), 47)
+
+    def test_three_virtual_segments_share_x_reverse_but_y_is_independent(self):
+        e, c = make_engine(states__printing__segments_enabled=True,
+                           states__printing__reverse_x=True,
+                           states__printing__reverse_y=False,
+                           states__printing__segments__x1__start=0,
+                           states__printing__segments__x1__count=20,
+                           states__printing__segments__y__start=22,
+                           states__printing__segments__y__count=20,
+                           states__printing__segments__x2__start=44,
+                           states__printing__segments__x2__count=20)
+        e.update_status(status(print_state="printing", filament_used=10.0, pos=(0.0, 0.0, 5.0),
+                               axis_min=(0, 0, 0), axis_max=(250, 250, 250)))
+        _, frame, _ = settle(e, c, 2.0)
+        self.assertGreater(max(range(0, 20), key=lambda i: frame[i][0]), 16)
+        self.assertLess(max(range(22, 42), key=lambda i: frame[i][0]), 25)
+        self.assertGreater(max(range(44, 64), key=lambda i: frame[i][0]), 60)
+
+    def test_segment_motion_simulation_x_y_and_diagonal(self):
+        def configured_engine():
+            e, c = make_engine(states__printing__segments_enabled=True,
+                               states__printing__segments__x1__start=0,
+                               states__printing__segments__x1__count=20,
+                               states__printing__segments__y__start=22,
+                               states__printing__segments__y__count=20,
+                               states__printing__segments__x2__start=44,
+                               states__printing__segments__x2__count=20)
+            return e, c
+
+        def peak(frame, start, count=20):
+            return max(range(start, start + count), key=lambda i: frame[i][0])
+
+        # X test: X1/X2 travel to the far end; Y stays at its midpoint.
+        e, c = configured_engine()
+        e.set_override("printing", seconds=30, motion="x")
+        c.t += 3.0
+        _, frame, _ = e.render()
+        self.assertGreater(peak(frame, 0), 16)
+        self.assertGreater(peak(frame, 44), 60)
+        self.assertTrue(30 <= peak(frame, 22) <= 33)
+        c.t += 3.0
+        _, frame, _ = e.render()
+        self.assertLess(peak(frame, 0), 3)
+        self.assertLess(peak(frame, 44), 47)
+
+        # Y test: only the central segment travels.
+        e, c = configured_engine()
+        e.set_override("printing", seconds=30, motion="y")
+        c.t += 3.0
+        _, frame, _ = e.render()
+        self.assertTrue(8 <= peak(frame, 0) <= 11)
+        self.assertGreater(peak(frame, 22), 38)
+        self.assertTrue(52 <= peak(frame, 44) <= 55)
+        c.t += 3.0
+        _, frame, _ = e.render()
+        self.assertLess(peak(frame, 22), 25)
+
+        # Diagonal test: all three segments reach the far end together.
+        e, c = configured_engine()
+        e.set_override("printing", seconds=30, motion="diagonal")
+        c.t += 3.0
+        _, frame, _ = e.render()
+        self.assertGreater(peak(frame, 0), 16)
+        self.assertGreater(peak(frame, 22), 38)
+        self.assertGreater(peak(frame, 44), 60)
+        c.t += 3.0
+        _, frame, _ = e.render()
+        self.assertLess(peak(frame, 0), 3)
+        self.assertLess(peak(frame, 22), 25)
+        self.assertLess(peak(frame, 44), 47)
+
+        with self.assertRaises(ValueError):
+            e.set_override("printing", seconds=30, motion="z")
+
     def test_invert_and_range(self):
         e, c = make_engine(states__printing__invert=True)
         e.update_status(status(print_state="printing", filament_used=10.0, pos=(0.0, 0.0, 5.0),
@@ -363,6 +468,17 @@ class EndToEnd(unittest.TestCase):
                 time.sleep(0.8)
                 st = json.load(urllib.request.urlopen(base + "/api/status"))
                 self.assertEqual((st["state"], st["testing"]), ("paused", True))
+                # carriage motion test modes are accepted and validated by the API
+                post = lambda path, body: json.load(urllib.request.urlopen(
+                    urllib.request.Request(base + path, data=json.dumps(body).encode(), method="POST")))
+                self.assertTrue(post("/api/test", {"state": "printing", "motion": "diagonal",
+                                                    "seconds": 30})["ok"])
+                self.assertEqual(d.engine.override["motion"], "diagonal")
+                bad_motion = urllib.request.Request(
+                    base + "/api/test", data=b'{"state":"printing","motion":"z"}', method="POST")
+                with self.assertRaises(urllib.error.HTTPError) as ctx:
+                    urllib.request.urlopen(bad_motion)
+                self.assertEqual(ctx.exception.code, 400)
                 # config roundtrip + validation
                 req = urllib.request.Request(base + "/api/config", data=json.dumps(
                     {"wled": {"host": "127.0.0.1", "led_count": 50}}).encode(), method="POST")

@@ -24,6 +24,7 @@ class Status:
     extruders: dict = field(default_factory=dict)  # name -> (temperature, target)
     bed: tuple = (0.0, 0.0)
     pos: tuple = None  # (x, y, z)
+    homed_axes: str = ""
     axis_min: tuple = (0.0, 0.0, 0.0)
     axis_max: tuple = (250.0, 250.0, 250.0)
 
@@ -51,6 +52,7 @@ def parse(status):
     out.filament_used = float(stats.get("filament_used", 0.0) or 0.0)
     out.progress = float(status.get("virtual_sdcard", {}).get("progress", 0.0) or 0.0)
     head = status.get("toolhead", {})
+    out.homed_axes = str(head.get("homed_axes", ""))
     out.active_extruder = str(head.get("extruder", "extruder"))
     out.axis_min = _triple(head.get("axis_minimum"), out.axis_min)
     out.axis_max = _triple(head.get("axis_maximum"), out.axis_max)
