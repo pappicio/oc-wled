@@ -127,7 +127,7 @@ class Daemon:
                 continue
             power, master = self.desired_power, wled["master_brightness"]
             if power != self.applied_power or (power and master != self.applied_master):
-                state = {"on": True, "bri": master} if power else {"on": False}
+                state = {"on": True, "bri": master, "lor": 2, "live": True} if power else {"on": False}
                 try:
                     self.link.post_state(host, state)
                     self.applied_power = power
@@ -150,17 +150,17 @@ class Daemon:
                 payload = fx.to_bytes(out)
                 now = time.monotonic()
                 if payload != self.last_payload or now - self.last_send >= 0.5:
-                    self.sent_ok = self.link.send(wled["host"], wled["udp_port"], out, 2, wled["offset"])
+                    self.sent_ok = self.link.send(wled["host"], wled["udp_port"], out, 255, wled["offset"])
                     self.last_payload, self.last_send = payload, now
             fps = self.cfg["engine"]["fps"]
             self.stop.wait(max(0.0, 1.0 / fps - (time.monotonic() - started)))
 
     def release(self):
-        """Hand the strip back to WLED (its own effect resumes within a second)."""
+        """Keep the last realtime frame active when the daemon stops."""
         wled = self.cfg["wled"]
         if wled["host"] and self.engine._out:
             out = self.engine._out[::-1] if wled["reverse"] else self.engine._out
-            self.link.send(wled["host"], wled["udp_port"], out, 1, wled["offset"])
+            self.link.send(wled["host"], wled["udp_port"], out, 255, wled["offset"])
 
     # ----- status for the web page -------------------------------------------------------
     def status(self):
