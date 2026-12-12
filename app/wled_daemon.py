@@ -269,6 +269,7 @@ class Daemon:
             "n": self.engine.n,
             "frame": fx.to_bytes(frame).hex(),
             "testing": self.engine.override is not None,
+            "test_motion": (self.engine.override or {}).get("motion"),
             "printer": {
                 "connected": s.connected, "klippy": s.klippy, "print_state": s.print_state,
                 "progress": round(s.progress, 3), "hotend": hottest, "bed": s.bed,

@@ -277,8 +277,6 @@ class Engine:
                 count = max(0, min(n - start, int(seg.get("count", 0))))
                 if count <= 0:
                     continue
-                if info.get("test") and name == "x1":
-                    reverse = not reverse
                 if name == "x2":
                     reverse = not reverse
                 u = 1.0 - axis_u[axis] if reverse else axis_u[axis]

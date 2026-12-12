@@ -604,12 +604,7 @@ function drawStrip(hex) {
     }
 
     for (let j = 0; j < count; j++) {
-      const mirrorX2 = live &&
-        live.state === "printing" &&
-        st.effect &&
-        st.effect.startsWith("carriage") &&
-        path.name === "X2";
-      const index = start + (mirrorX2 ? count - 1 - j : j);
+      const index = start + j;
       const col = colorAt(index);
       const x = path.horizontal
         ? (count === 1 ? (left + right) / 2 :
