@@ -127,7 +127,7 @@ class Daemon:
                 continue
             power, master = self.desired_power, wled["master_brightness"]
             if power != self.applied_power or (power and master != self.applied_master):
-                state = {"on": True, "bri": master, "lor": 2, "live": True} if power else {"on": False}
+                state = {"on": True, "bri": master, "lor": 0, "live": False} if power else {"on": False}
                 try:
                     self.link.post_state(host, state)
                     self.applied_power = power
