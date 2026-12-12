@@ -45,7 +45,7 @@ select, input[type=text], input[type=number] {
 select:focus, input:focus, button:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 
 .live {
-  position: sticky; top: 0; z-index: 5; background: var(--bg);
+  position: static; z-index: auto; background: var(--bg);
   padding: 10px 0 12px; border-bottom: 1px solid var(--line);
 }
 .live-box { background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); padding: 12px 14px; }
@@ -59,7 +59,11 @@ select:focus, input:focus, button:focus-visible { outline: 2px solid var(--accen
 .bri input { width: 120px; accent-color: var(--accent); }
 .bri b { color: var(--text); font-weight: 600; min-width: 3.5ch; font-variant-numeric: tabular-nums; }
 #power.off { background: var(--panel2); color: var(--text); border-color: var(--line); }
-canvas { display: block; width: 100%; height: 34px; border-radius: 6px; background: #05070a; }
+canvas { display: block; width: 100%; height: 220px; border-radius: 6px; background: #05070a; }
+.strip-viewport { width: 100%; overflow: visible; border-radius: 6px; background: #05070a; }
+.zoom-control { display: flex; align-items: center; gap: 12px; margin-top: 10px; }
+.zoom-control input { flex: 1; min-width: 80px; }
+.zoom-control b { min-width: 38px; text-align: right; }
 
 main { display: grid; grid-template-columns: repeat(auto-fit, minmax(340px, 1fr)); gap: 14px; margin-top: 16px; align-items: start; }
 .card { background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); overflow: hidden; }
@@ -134,7 +138,14 @@ button.small { padding: 3px 9px; }
         <label class="bri"><span id="bri-label"></span><input type="range" id="bri" min="1" max="100" step="1"><b id="bri-val"></b></label>
         <button id="power" class="primary"></button>
       </div>
-      <canvas id="strip" height="34"></canvas>
+      <div class="strip-viewport">
+        <canvas id="strip" height="34"></canvas>
+      </div>
+      <label class="zoom-control">
+        <span>Preview zoom</span>
+        <input type="range" id="preview-zoom" min="1" max="5" step="0.5" value="1">
+        <b id="preview-zoom-value">1×</b>
+      </label>
     </div>
   </div>
   <main id="cards"></main>
@@ -269,7 +280,7 @@ const CARDS = [
     {p: "glow_color", t: "color", key: "f.glow_color", when: c => c.states.printing.effect.startsWith("carriage")},
     {p: "secondary_color", t: "color", key: "f.secondary_color", when: c => c.states.printing.effect === "carriage"},
     {p: "progress_color", t: "color", key: "f.progress_color", when: c => c.states.printing.effect.includes("progress")},
-    {p: "base_brightness", t: "range", min: 0, max: 100, unit: "%", key: "f.base_brightness", when: c => c.states.printing.effect === "carriage_progress"},
+    {p: "base_brightness", t: "range", min: 0, max: 100, unit: "%", key: "f.base_brightness", when: c => ["carriage", "carriage_progress"].includes(c.states.printing.effect)},
     {p: "glow_brightness", t: "range", min: 1, max: 100, unit: "%", key: "f.glow_brightness", when: c => c.states.printing.effect !== "carriage"},
     {p: "glow_width", t: "range", min: 1, max: 60, key: "f.glow_width", when: c => c.states.printing.effect.startsWith("carriage")},
     {p: "range_start", t: "range", min: 0, max: 100, unit: "%", key: "f.range_start", when: c => c.states.printing.effect.startsWith("carriage")},
@@ -489,18 +500,128 @@ async function checkWled() {
   render();
 }
 
+let previewZoom = 1;
+try {
+  const savedZoom = Number(localStorage.getItem("ocWledPreviewZoom"));
+  if (Number.isInteger(savedZoom) && savedZoom >= 1 && savedZoom <= 5 && Number.isInteger(savedZoom * 2))
+    previewZoom = savedZoom;
+} catch (_) {}
+
+function applyPreviewZoom() {
+  const c = $("#strip");
+  c.style.width = "100%";
+  c.style.height = (220 * previewZoom) + "px";
+  $("#preview-zoom").value = String(previewZoom);
+  $("#preview-zoom-value").textContent = previewZoom + "×";
+  if (live) drawStrip(live.frame || "");
+}
+
 function drawStrip(hex) {
   const c = $("#strip"), dpr = window.devicePixelRatio || 1;
   const w = c.clientWidth, h = c.clientHeight;
-  if (c.width !== Math.round(w * dpr)) { c.width = Math.round(w * dpr); c.height = Math.round(h * dpr); }
+  if (c.width !== Math.round(w * dpr) || c.height !== Math.round(h * dpr)) {
+    c.width = Math.round(w * dpr);
+    c.height = Math.round(h * dpr);
+  }
   const g = c.getContext("2d");
   g.setTransform(dpr, 0, 0, dpr, 0, 0);
   g.clearRect(0, 0, w, h);
-  const n = Math.floor(hex.length / 6) || 1, step = w / n, r = Math.max(1.5, Math.min(step, h) / 2 - 1.5);
-  for (let i = 0; i < n; i++) {
-    const col = "#" + (hex.substr(i * 6, 6) || "000000");
-    g.beginPath(); g.arc(step * (i + 0.5), h / 2, r, 0, 6.2832);
-    g.shadowColor = col; g.shadowBlur = col === "#000000" ? 0 : 8; g.fillStyle = col; g.fill();
+
+  const n = Math.floor((hex || "").length / 6);
+  const colorAt = i => "#" + ((hex || "").substr(i * 6, 6) || "000000");
+  const st = cfg && cfg.states && cfg.states.printing;
+  const segs = st && st.segments;
+
+  if (!st || !st.segments_enabled || !segs) {
+    const step = w / Math.max(1, n);
+    const r = Math.max(1.5, Math.min(step, h) / 2 - 1.5);
+    for (let i = 0; i < n; i++) {
+      const col = colorAt(i);
+      g.beginPath();
+      g.arc(step * (i + 0.5), h / 2, r, 0, 6.2832);
+      g.shadowColor = col;
+      g.shadowBlur = col === "#000000" ? 0 : 8 * previewZoom;
+      g.fillStyle = col;
+      g.fill();
+    }
+    g.shadowBlur = 0;
+    return;
+  }
+
+  // Preview quasi quadrata: passo LED uniforme sui tre lati.
+  const side = Math.max(40, Math.min(h - 76, w - 100));
+  const left = (w - side) / 2;
+  const right = left + side;
+  const top = (h - side) / 2;
+  const bottom = top + side;
+  const x1 = segs.x1 || {}, ys = segs.y || {}, x2 = segs.x2 || {};
+  const paths = [
+    {name: "X1", seg: x1, horizontal: true, y: top},
+    {name: "Y",  seg: ys, horizontal: false, x: left},
+    {name: "X2", seg: x2, horizontal: true, y: bottom}
+  ];
+
+  // Connessione geometrica della striscia a U.
+  g.save();
+  g.strokeStyle = "#35404d";
+  g.lineWidth = 2 * previewZoom;
+  g.beginPath();
+  // Physical LED order: X1 right-to-left, Y top-to-bottom, X2 left-to-right.
+  g.moveTo(right, top);
+  g.lineTo(left, top);
+  g.lineTo(left, bottom);
+  g.lineTo(right, bottom);
+  g.stroke();
+  g.restore();
+
+  for (const path of paths) {
+    const seg = path.seg;
+    if (!seg.enabled) continue;
+
+    const start = Math.max(0, Math.floor(Number(seg.start) || 0));
+    const count = Math.max(0, Math.min(
+      Math.floor(Number(seg.count) || 0), n - start
+    ));
+    if (!count) continue;
+
+    const span = path.horizontal ? right - left : bottom - top;
+    const spacing = count > 1 ? span / (count - 1) : 0;
+    const radius = Math.max(1.8 * previewZoom, Math.min(5 * previewZoom, spacing * 0.42 || 4 * previewZoom));
+
+    g.save();
+    g.font = "600 " + (11 * previewZoom) + "px sans-serif";
+    g.fillStyle = "#aab6c5";
+    if (path.horizontal) {
+      g.textAlign = "center";
+      const labelY = path.name === "X1"
+        ? top + radius + 16 * previewZoom
+        : bottom - radius - 7 * previewZoom;
+      g.fillText(path.name + " · LED " + start + "–" + (start + count - 1) +
+        " (" + count + ")", (left + right) / 2, labelY);
+    } else {
+      g.textAlign = "left";
+      g.fillText("Y · " + count, 7 * previewZoom, h / 2);
+    }
+
+    for (let j = 0; j < count; j++) {
+      const index = start + j;
+      const col = colorAt(index);
+      const x = path.horizontal
+        ? (count === 1 ? (left + right) / 2 :
+          (path.name === "X1" ? right - j * spacing : left + j * spacing))
+        : left;
+      const y = path.horizontal
+        ? path.y
+        : (count === 1 ? (top + bottom) / 2 : top + j * spacing);
+
+      g.beginPath();
+      g.arc(x, y, radius, 0, 6.2832);
+      g.shadowColor = col;
+      g.shadowBlur = col === "#000000" ? 0 : 8 * previewZoom;
+      g.fillStyle = col;
+      g.fill();
+    }
+    g.restore();
   }
   g.shadowBlur = 0;
 }
@@ -548,6 +669,12 @@ async function init() {
   const res = await api("/api/config");
   cfg = res.config; defaults = res.defaults;
   render(); markDirty(false);
+  applyPreviewZoom();
+  $("#preview-zoom").addEventListener("input", e => {
+    previewZoom = Number(e.target.value);
+    try { localStorage.setItem("ocWledPreviewZoom", String(previewZoom)); } catch (_) {}
+    applyPreviewZoom();
+  });
   $("#lang").addEventListener("change", e => { cfg.language = e.target.value; markDirty(); render(); });
   $("#save").addEventListener("click", save);
   $("#reset").addEventListener("click", () => {

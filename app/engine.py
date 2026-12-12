@@ -80,8 +80,15 @@ class Engine:
         with self.lock:
             engine = self.cfg["engine"]
             printing = self.cfg["states"]["printing"]
+            if self.status.connected and self.status.chamber_led_color is not None:
+                return engine.get("poll_carriage_ms", 100)
+            preprint = (
+                self.status.connected
+                and self.status.print_state == "printing"
+                and self.status.filament_used < 1.0
+            )
             follows = (
-                self.state in ("printing", "idle") and
+                (self.state in ("printing", "idle") or preprint) and
                 printing["effect"] in ("carriage", "carriage_progress")
             )
             if follows:
@@ -270,6 +277,10 @@ class Engine:
                 count = max(0, min(n - start, int(seg.get("count", 0))))
                 if count <= 0:
                     continue
+                if info.get("test") and name == "x1":
+                    reverse = not reverse
+                if name == "x2":
+                    reverse = not reverse
                 u = 1.0 - axis_u[axis] if reverse else axis_u[axis]
                 local_target = u * max(0, count - 1)
                 key = "_pos_" + name
@@ -305,6 +316,67 @@ class Engine:
                 return fx.solid(n, (0, 0, 0))
             return fx.solid(n, hex_to_rgb(st["fallback_color"]), st["fallback_brightness"] / 100.0)
         return self._draw_effect(state, info, now, dt, n)
+
+    def _apply_carriage_overlay(self, frame, now, dt, n):
+        st = self.cfg["states"]["printing"]
+        status = self.status
+        if (st["effect"] not in ("carriage", "carriage_progress")
+                or not status.connected
+                or status.pos is None
+                or "x" not in status.homed_axes
+                or "y" not in status.homed_axes):
+            return frame
+
+        base = hex_to_rgb(st["base_color"])
+        glow = hex_to_rgb(st["glow_color"])
+        carriage_glow = hex_to_rgb(st.get("secondary_color", "#0000ff")) if glow == base else glow
+        width = st["glow_width"]
+
+        def apply_range(start, count, pos):
+            sigma = max(0.5, width / 2.5)
+            for i in range(count):
+                k = math.exp(-0.5 * ((i - pos) / sigma) ** 2)
+                index = start + i
+                frame[index] = fx.mix(frame[index], carriage_glow, k)
+
+        if st.get("segments_enabled"):
+            axis_u = {
+                "x": self._carriage_u(now, dt, status, dict(st, axis="x", invert=False)),
+                "y": self._carriage_u(now, dt, status, dict(st, axis="y", invert=False)),
+            }
+            for name, axis in (("x1", "x"), ("y", "y"), ("x2", "x")):
+                seg = st.get("segments", {}).get(name, {})
+                if not seg.get("enabled", False):
+                    continue
+                start = max(0, min(n, int(seg.get("start", 0))))
+                count = max(0, min(n - start, int(seg.get("count", 0))))
+                if count <= 0:
+                    continue
+                reverse = st.get("reverse_y" if axis == "y" else "reverse_x", False)
+                if name == "x2":
+                    reverse = not reverse
+                u = 1.0 - axis_u[axis] if reverse else axis_u[axis]
+                target = u * max(0, count - 1)
+                key = "_pos_" + name
+                old = getattr(self, key, None)
+                pos = target if old is None or dt <= 0 or dt > 1.0 else (
+                    old + (target - old) * (1.0 - math.exp(-dt * 10.0))
+                )
+                setattr(self, key, pos)
+                apply_range(start, count, pos)
+        else:
+            u = self._carriage_u(now, dt, status, st)
+            target = (
+                st["range_start"] / 100.0
+                + u * (st["range_end"] - st["range_start"]) / 100.0
+            ) * (n - 1)
+            if self._pos is None or dt <= 0 or dt > 1.0:
+                self._pos = target
+            else:
+                self._pos += (target - self._pos) * (1.0 - math.exp(-dt * 10.0))
+            apply_range(0, n, self._pos)
+
+        return frame
 
     def _draw_effect(self, state, info, now, dt, n):
         states = self.cfg["states"]
@@ -369,6 +441,11 @@ class Engine:
             self._last = now
             state, info = self._decide(now)
             frame = self._draw(state, info, now, dt, n)
+            if (state == "idle" or
+                    (state in ("heating", "ready")
+                     and self.status.print_state == "printing"
+                     and self.status.filament_used < 1.0)):
+                frame = self._apply_carriage_overlay(frame, now, dt, n)
             key = (state, info.get("kind"), n)
             if key != self._key:
                 if self._out is not None and len(self._out) == n:

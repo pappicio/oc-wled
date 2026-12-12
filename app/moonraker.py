@@ -4,6 +4,7 @@ import os
 import re
 import time
 import urllib.request
+import urllib.parse
 from dataclasses import dataclass, field
 
 from netutil import CachedResolver
@@ -27,6 +28,8 @@ class Status:
     homed_axes: str = ""
     axis_min: tuple = (0.0, 0.0, 0.0)
     axis_max: tuple = (250.0, 250.0, 250.0)
+    live_velocity: float = 0.0
+    chamber_led_color: tuple = None
 
 
 def _pair(section):
@@ -56,8 +59,19 @@ def parse(status):
     out.active_extruder = str(head.get("extruder", "extruder"))
     out.axis_min = _triple(head.get("axis_minimum"), out.axis_min)
     out.axis_max = _triple(head.get("axis_maximum"), out.axis_max)
-    live = status.get("motion_report", {}).get("live_position")
+    motion = status.get("motion_report", {})
+    live = motion.get("live_position")
     out.pos = _triple(live or head.get("position"), None) if (live or head.get("position")) else None
+    try:
+        out.live_velocity = abs(float(motion.get("live_velocity", 0.0) or 0.0))
+    except (TypeError, ValueError):
+        out.live_velocity = 0.0
+    led_data = status.get("led chamber_led", {}).get("color_data")
+    try:
+        if led_data and len(led_data[0]) >= 4:
+            out.chamber_led_color = tuple(float(v) for v in led_data[0][:4])
+    except (TypeError, ValueError, IndexError):
+        out.chamber_led_color = None
     for name, section in status.items():
         if EXTRUDER_RE.match(name):
             out.extruders[name] = _pair(section)
@@ -108,9 +122,28 @@ class MoonrakerClient:
                 self.objects = set(listing["result"]["objects"])
             wanted = [o for o in self.objects
                       if o in ("webhooks", "print_stats", "toolhead", "motion_report",
-                               "virtual_sdcard", "heater_bed") or EXTRUDER_RE.match(o)]
-            data = self._get(base, "/printer/objects/query?" + "&".join(sorted(wanted)))
+                               "virtual_sdcard", "heater_bed", "led chamber_led")
+                      or EXTRUDER_RE.match(o)]
+            query = "&".join(urllib.parse.quote(o, safe="") for o in sorted(wanted))
+            data = self._get(base, "/printer/objects/query?" + query)
             return parse(data["result"]["status"])
         except Exception:
             self.objects = None
             return Status()
+
+    def run_script(self, script):
+        base = self.base_url()
+        if not base:
+            return False
+        try:
+            body = urllib.parse.urlencode({"script": script}).encode("utf-8")
+            request = urllib.request.Request(
+                base + "/printer/gcode/script",
+                data=body,
+                headers={"Content-Type": "application/x-www-form-urlencoded"},
+                method="POST",
+            )
+            with urllib.request.urlopen(request, timeout=self.timeout):
+                return True
+        except Exception:
+            return False

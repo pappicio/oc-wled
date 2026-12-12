@@ -54,6 +54,21 @@ class Daemon:
         self.last_payload = None
         self.last_send = 0.0
         self.sent_ok = False
+        self.chamber_led_state_path = os.path.join(data_dir, "chamber_led_state.json")
+        self.chamber_led_active = False
+        self.chamber_led_saved = None
+        self.chamber_led_prev_pos = None
+        self.chamber_led_last_motion = 0.0
+        try:
+            with open(self.chamber_led_state_path, encoding="utf-8") as handle:
+                saved = json.load(handle)
+            color = saved.get("color")
+            if saved.get("active") and isinstance(color, list) and len(color) == 4:
+                self.chamber_led_saved = tuple(float(v) for v in color)
+                self.chamber_led_active = True
+                log("restored saved chamber_led state")
+        except (OSError, ValueError, TypeError, AttributeError):
+            pass
 
     # ----- configuration -------------------------------------------------------
     def set_config(self, raw):
@@ -90,10 +105,87 @@ class Daemon:
         self.set_config(new)
 
     # ----- worker threads ------------------------------------------------------------
+    def _save_chamber_led_state(self):
+        if self.chamber_led_saved is None:
+            try:
+                os.unlink(self.chamber_led_state_path)
+            except OSError:
+                pass
+            return
+        tmp = self.chamber_led_state_path + ".tmp"
+        with open(tmp, "w", encoding="utf-8") as handle:
+            json.dump({"active": True, "color": list(self.chamber_led_saved)}, handle)
+        os.replace(tmp, self.chamber_led_state_path)
+
+    def _update_chamber_led(self, status, now):
+        if not status.connected:
+            return
+
+        moving = status.live_velocity > 0.1
+        pos = status.pos
+        if pos is not None:
+            previous = self.chamber_led_prev_pos
+            if previous is not None and any(
+                abs(a - b) > 0.05 for a, b in zip(pos[:3], previous[:3])
+            ):
+                moving = True
+            self.chamber_led_prev_pos = pos
+
+        if moving:
+            self.chamber_led_last_motion = now
+
+        active = (
+            status.print_state in ("printing", "paused")
+            or now - self.chamber_led_last_motion < 1.5
+        )
+
+        if active and not self.chamber_led_active:
+            color = status.chamber_led_color
+            if color is None:
+                return
+            self.chamber_led_saved = color
+            self.chamber_led_active = True
+            try:
+                self._save_chamber_led_state()
+            except OSError as exc:
+                self.chamber_led_saved = None
+                self.chamber_led_active = False
+                log("cannot save chamber_led state: %s" % exc)
+                return
+            if self.moon.run_script(
+                "SET_LED LED=chamber_led RED=0 GREEN=0 BLUE=0 WHITE=0"
+            ):
+                log("chamber_led switched off")
+            else:
+                self.chamber_led_active = False
+                self.chamber_led_saved = None
+                self._save_chamber_led_state()
+
+        elif (active and self.chamber_led_active
+              and status.chamber_led_color is not None
+              and any(v > 0.001 for v in status.chamber_led_color)):
+            if self.moon.run_script(
+                "SET_LED LED=chamber_led RED=0 GREEN=0 BLUE=0 WHITE=0"
+            ):
+                log("chamber_led switched off after daemon restart")
+
+        elif not active and self.chamber_led_active and self.chamber_led_saved is not None:
+            r, g, b, w = self.chamber_led_saved
+            script = (
+                "SET_LED LED=chamber_led RED={:.5f} GREEN={:.5f} "
+                "BLUE={:.5f} WHITE={:.5f}"
+            ).format(r, g, b, w)
+            if self.moon.run_script(script):
+                self.chamber_led_active = False
+                self.chamber_led_saved = None
+                self._save_chamber_led_state()
+                log("chamber_led restored")
+
     def poll_loop(self):
         while not self.stop.is_set():
             status = self.moon.fetch()
             self.moon_status = status
+            self._update_chamber_led(status, time.monotonic())
             self.engine.update_status(status)
             interval_ms = self.engine.poll_interval_ms()
             self.stop.wait(interval_ms / 1000.0)
