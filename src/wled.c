@@ -1,0 +1,2443 @@
+/* OpenCreator WLED - native daemon (printer state -> WLED strip + settings web page).
+ * Port of app/wled_daemon.py, engine.py, effects.py, config.py, moonraker.py, wled.py, netutil.py. */
+#define _GNU_SOURCE
+#include <arpa/inet.h>
+#include <ctype.h>
+#include <errno.h>
+#include <math.h>
+#include <netinet/in.h>
+#include <poll.h>
+#include <pthread.h>
+#include <signal.h>
+#include <stdarg.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/socket.h>
+#include <sys/stat.h>
+#include <sys/time.h>
+#include <time.h>
+#include <unistd.h>
+
+#include "json.h"
+#include "util.h"
+
+#define VERSION "0.4.0"
+#define MAX_BODY (64 * 1024)
+#define INFO_EVERY 15.0
+#define FADE_S 0.5
+#define HEAT_TOL 2.0
+#define DEFAULT_LEDS 65
+
+#include "defaults.inc"
+#include "limits.inc"
+
+/* ------------------------------------------------------------ globals */
+
+static pthread_mutex_t G; /* recursive: guards config, engine and daemon state */
+static volatile int stopping;
+
+static char DATA[512], CFG_PATH[600], STATE_PATH[600], CL_PATH[600], WEB_DIR[600];
+static char API_CONFIG[600], TUNNEL_MARKER[600];
+static Json *CFG, *DEFAULTS;
+
+static void wlog(const char *fmt, ...) __attribute__((format(printf, 1, 2)));
+static void wlog(const char *fmt, ...)
+{
+    va_list ap;
+    pthread_mutex_lock(&G);
+    printf("[OpenCreator WLED] ");
+    va_start(ap, fmt);
+    vprintf(fmt, ap);
+    va_end(ap);
+    printf("\n");
+    fflush(stdout);
+    pthread_mutex_unlock(&G);
+}
+
+static double mono(void)
+{
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return (double)ts.tv_sec + (double)ts.tv_nsec / 1e9;
+}
+
+static void sleep_s(double s)
+{
+    struct timespec ts;
+    if (s <= 0) return;
+    ts.tv_sec = (time_t)s;
+    ts.tv_nsec = (long)((s - (double)ts.tv_sec) * 1e9);
+    nanosleep(&ts, NULL);
+}
+
+static const char *envd(const char *name, const char *def)
+{
+    const char *v = getenv(name);
+    return v && *v ? v : def;
+}
+
+/* ------------------------------------------------------------ Json helpers */
+
+static const Json *jpath(const Json *root, const char *path)
+{
+    char part[64];
+    const Json *cur = root;
+    while (cur && *path) {
+        size_t n = strcspn(path, ".");
+        if (n >= sizeof(part)) return NULL;
+        memcpy(part, path, n);
+        part[n] = '\0';
+        if (cur->t != J_OBJ) return NULL;
+        cur = jget(cur, part);
+        path += n;
+        if (*path == '.') path++;
+    }
+    return cur;
+}
+
+static int jnum(const Json *j, double *out)
+{
+    if (!j) return 0;
+    if (j->t == J_INT) { *out = (double)j->i; return 1; }
+    if (j->t == J_DBL) { *out = j->d; return 1; }
+    return 0;
+}
+
+static double gn(const Json *o, const char *key)
+{
+    const Json *j = o ? jget(o, key) : NULL;
+    double d = 0;
+    if (j && j->t == J_BOOL) return j->b;
+    jnum(j, &d);
+    return d;
+}
+
+static int gb(const Json *o, const char *key)
+{
+    const Json *j = o ? jget(o, key) : NULL;
+    return j ? jtruthy(j) : 0;
+}
+
+static const char *gs(const Json *o, const char *key)
+{
+    const Json *j = o ? jget(o, key) : NULL;
+    return j && j->t == J_STR ? j->s : "";
+}
+
+static const Json *cfg_sec(const char *path) { return jpath(CFG, path); }
+
+/* Python float(x): 0 ok, -1 error (msg filled) */
+static int py_float(const Json *j, double *out, char *msg, size_t msz)
+{
+    if (!j || j->t == J_NULL) {
+        snprintf(msg, msz, "float() argument must be a string or a real number, not 'NoneType'");
+        return -1;
+    }
+    if (j->t == J_INT || j->t == J_DBL) { jnum(j, out); return 0; }
+    if (j->t == J_BOOL) { *out = j->b; return 0; }
+    if (j->t == J_STR) {
+        char *e, *t = xstrdup(j->s);
+        char *s = str_trim(t);
+        double v;
+        if (*s) {
+            v = strtod(s, &e);
+            if (*e == '\0') { *out = v; free(t); return 0; }
+        }
+        snprintf(msg, msz, "could not convert string to float: '%s'", j->s);
+        free(t);
+        return -1;
+    }
+    snprintf(msg, msz, "float() argument must be a string or a real number, not '%s'", j->t == J_ARR ? "list" : "dict");
+    return -1;
+}
+
+static void py_str(const Json *j, char *out, size_t sz)
+{
+    if (!j) { out[0] = '\0'; return; }
+    switch (j->t) {
+    case J_STR: snprintf(out, sz, "%s", j->s); break;
+    case J_NULL: snprintf(out, sz, "None"); break;
+    case J_BOOL: snprintf(out, sz, "%s", j->b ? "True" : "False"); break;
+    default: {
+        char *d = json_dump(j, -1, 1, NULL);
+        snprintf(out, sz, "%s", d);
+        free(d);
+    }
+    }
+}
+
+/* ------------------------------------------------------------ config */
+
+static int is_color(const char *s)
+{
+    int k;
+    if (!s || strlen(s) != 7 || s[0] != '#') return 0;
+    for (k = 1; k < 7; k++)
+        if (!isxdigit((unsigned char)s[k])) return 0;
+    return 1;
+}
+
+static int is_host(const char *s)
+{
+    size_t n = strlen(s), k;
+    if (n < 1 || n > 253) return 0;
+    for (k = 0; k < n; k++)
+        if (!isalnum((unsigned char)s[k]) && s[k] != '.' && s[k] != '_' && s[k] != '-') return 0;
+    return 1;
+}
+
+static int is_url(const char *s)
+{
+    const char *p;
+    size_t n = 0;
+    if (!strncmp(s, "http://", 7)) p = s + 7;
+    else if (!strncmp(s, "https://", 8)) p = s + 8;
+    else return 0;
+    while (p[n] && (isalnum((unsigned char)p[n]) || strchr("._:[]-", p[n]))) n++;
+    if (n < 1 || n > 253) return 0;
+    p += n;
+    if (*p == '/') p++;
+    return *p == '\0';
+}
+
+static int in_list(const char *where, const char *const *tbl, size_t cnt, size_t *idx)
+{
+    size_t k;
+    for (k = 0; k < cnt; k++)
+        if (!strcmp(tbl[k], where)) { *idx = k; return 1; }
+    return 0;
+}
+
+static const char *CH_KEYS[] = {"language", "states.heating.mode", "states.printing.effect", "states.printing.axis",
+                                "states.complete.effect"};
+static const char *CH_VALS[][5] = {{"auto", "it", "en", NULL},
+                                   {"fill", "fade", NULL},
+                                   {"carriage", "progress", "carriage_progress", "solid", NULL},
+                                   {"x", "y", NULL},
+                                   {"rainbow", "pulse", "solid", NULL}};
+static const char *CL_KEYS[] = {"states.heating.gradient", "states.heating.bed_gradient", "states.printing.tool_colors"};
+static const int CL_LO[] = {2, 2, 4}, CL_HI[] = {6, 6, 4};
+
+static Json *sanitize(const Json *raw, const Json *def, const char *path)
+{
+    Json *out = jobj();
+    size_t k, ix;
+    int isobj = raw && raw->t == J_OBJ;
+    for (k = 0; k < def->len; k++) {
+        const char *key = def->keys[k];
+        const Json *dv = def->items[k], *val = isobj ? jget(raw, key) : NULL;
+        char where[200];
+        if (!val) val = dv;
+        if (path[0]) snprintf(where, sizeof(where), "%s.%s", path, key);
+        else snprintf(where, sizeof(where), "%s", key);
+
+        if (dv->t == J_OBJ) {
+            jset(out, key, sanitize(val, dv, where));
+        } else if (in_list(where, CL_KEYS, 3, &ix)) {
+            Json *arr = jarr();
+            size_t q;
+            if (val->t == J_ARR) {
+                for (q = 0; q < val->len; q++) {
+                    const Json *c = val->items[q];
+                    if (c->t == J_STR && is_color(c->s)) {
+                        char *l = xstrdup(c->s);
+                        str_lower(l);
+                        jpush(arr, jstr(l));
+                        free(l);
+                    }
+                }
+            }
+            if ((int)arr->len < CL_LO[ix]) {
+                json_free(arr);
+                arr = json_dup(dv);
+            }
+            while ((int)arr->len > CL_HI[ix]) {
+                json_free(arr->items[arr->len - 1]);
+                arr->len--;
+            }
+            jset(out, key, arr);
+        } else if (in_list(where, CH_KEYS, 5, &ix)) {
+            int ok = 0, q;
+            if (val->t == J_STR)
+                for (q = 0; CH_VALS[ix][q]; q++)
+                    if (!strcmp(CH_VALS[ix][q], val->s)) ok = 1;
+            jset(out, key, json_dup(ok ? val : dv));
+        } else if (dv->t == J_BOOL) {
+            jset(out, key, json_dup(val->t == J_BOOL ? val : dv));
+        } else if (dv->t == J_INT || dv->t == J_DBL) {
+            double v, lo = -1e9, hi = 1e9;
+            size_t q;
+            if (!strcmp(where, "version") || !jnum(val, &v) || v != v) {
+                jset(out, key, json_dup(dv));
+                continue;
+            }
+            for (q = 0; q < sizeof(LIMITS) / sizeof(LIMITS[0]); q++)
+                if (!strcmp(LIMITS[q].k, where)) { lo = LIMITS[q].lo; hi = LIMITS[q].hi; }
+            v = v < lo ? lo : v;
+            v = v > hi ? hi : v;
+            if (dv->t == J_INT) jset(out, key, jint((long long)rint(v)));
+            else jset(out, key, jdbl(v));
+        } else if (dv->t == J_STR && dv->s[0] == '#') {
+            if (val->t == J_STR && is_color(val->s)) {
+                char *l = xstrdup(val->s);
+                str_lower(l);
+                jset(out, key, jstr(l));
+                free(l);
+            } else jset(out, key, json_dup(dv));
+        } else if (!strcmp(where, "wled.host")) {
+            jset(out, key, jstr(val->t == J_STR && is_host(val->s) ? val->s : ""));
+        } else if (!strcmp(where, "moonraker_url")) {
+            if (val->t == J_STR && is_url(val->s)) {
+                char *t = xstrdup(val->s);
+                size_t l = strlen(t);
+                while (l && t[l - 1] == '/') t[--l] = '\0';
+                jset(out, key, jstr(t));
+                free(t);
+            } else jset(out, key, jstr(""));
+        } else {
+            jset(out, key, json_dup(val->t == J_STR ? val : dv));
+        }
+    }
+    return out;
+}
+
+static int save_config(const Json *c)
+{
+    char *s = json_dump(c, 2, 1, NULL), *t;
+    int rc;
+    size_t n;
+    if (!s) return -1;
+    n = strlen(s);
+    t = malloc(n + 2);
+    memcpy(t, s, n);
+    t[n] = '\n';
+    t[n + 1] = '\0';
+    free(s);
+    mkdir_p(DATA, 0755);
+    rc = write_file_atomic(CFG_PATH, t, n + 1, 0644);
+    free(t);
+    return rc;
+}
+
+static Json *load_config(void)
+{
+    size_t n;
+    char *txt = read_file(CFG_PATH, &n, 1024 * 1024);
+    if (txt) {
+        char err[100];
+        Json *raw = json_parse(txt, n, err, sizeof(err));
+        free(txt);
+        if (raw) {
+            Json *c = sanitize(raw, DEFAULTS, "");
+            json_free(raw);
+            return c;
+        }
+    }
+    return json_dup(DEFAULTS);
+}
+
+/* ------------------------------------------------------------ effects */
+
+typedef struct { double r, g, b; } C3;
+typedef struct { C3 *p; int n; } Frame;
+
+static double clampd(double v, double lo, double hi) { return v < lo ? lo : v > hi ? hi : v; }
+static double clamp01(double v) { return clampd(v, 0.0, 1.0); }
+
+static C3 hexc(const char *s)
+{
+    unsigned r = 0, g = 0, b = 0;
+    if (s && strlen(s) >= 7) sscanf(s + 1, "%2x%2x%2x", &r, &g, &b);
+    return (C3){(double)r, (double)g, (double)b};
+}
+
+static C3 mixc(C3 a, C3 b, double t)
+{
+    t = clamp01(t);
+    return (C3){a.r + (b.r - a.r) * t, a.g + (b.g - a.g) * t, a.b + (b.b - a.b) * t};
+}
+
+static C3 scalec(C3 c, double k) { return (C3){c.r * k, c.g * k, c.b * k}; }
+static int eqc(C3 a, C3 b) { return a.r == b.r && a.g == b.g && a.b == b.b; }
+
+static Frame fnew(int n)
+{
+    Frame f;
+    f.n = n;
+    f.p = calloc((size_t)(n > 0 ? n : 1), sizeof(C3));
+    return f;
+}
+
+static void ffree(Frame *f)
+{
+    free(f->p);
+    f->p = NULL;
+    f->n = 0;
+}
+
+static Frame fdup(const Frame *a)
+{
+    Frame f = fnew(a->n);
+    memcpy(f.p, a->p, (size_t)a->n * sizeof(C3));
+    return f;
+}
+
+static C3 gradient(const C3 *stops, int cnt, double t)
+{
+    double pos;
+    int index;
+    t = clamp01(t);
+    if (cnt == 1) return stops[0];
+    pos = t * (cnt - 1);
+    index = (int)pos;
+    if (index >= cnt - 1) return stops[cnt - 1];
+    return mixc(stops[index], stops[index + 1], pos - index);
+}
+
+static Frame fx_solid(int n, C3 c, double level)
+{
+    Frame f = fnew(n);
+    int i;
+    for (i = 0; i < n; i++) f.p[i] = scalec(c, level);
+    return f;
+}
+
+static Frame fx_heating(int n, double progress, const C3 *stops, int cnt, double level, int fill)
+{
+    int i;
+    if (!fill) return fx_solid(n, gradient(stops, cnt, progress), level);
+    {
+        Frame f = fnew(n);
+        double lit = clamp01(progress) * n;
+        for (i = 0; i < n; i++) {
+            double coverage = clamp01(lit - i);
+            f.p[i] = scalec(gradient(stops, cnt, (i + 0.5) / n), level * coverage);
+        }
+        return f;
+    }
+}
+
+static Frame fx_carriage(int n, double pos, C3 base, C3 glow, double base_level, double width)
+{
+    double sigma = width / 2.5 > 0.5 ? width / 2.5 : 0.5;
+    C3 bg = scalec(base, base_level);
+    Frame f = fnew(n);
+    int i;
+    for (i = 0; i < n; i++) {
+        double d = (i - pos) / sigma;
+        f.p[i] = mixc(bg, glow, exp(-0.5 * (d * d)));
+    }
+    return f;
+}
+
+static Frame fx_progress_bar(int n, double progress, C3 color, double level)
+{
+    double lit = clamp01(progress) * n, unlit = 0.15;
+    Frame f = fnew(n);
+    int i;
+    for (i = 0; i < n; i++) {
+        double k = clamp01(lit - i);
+        f.p[i] = scalec(color, level * (unlit + (1.0 - unlit) * k));
+    }
+    return f;
+}
+
+static Frame fx_carriage_progress(int n, double pos, double progress, C3 bar_color, C3 glow, double base_level,
+                                  double glow_level, double width)
+{
+    double sigma = width / 2.5 > 0.5 ? width / 2.5 : 0.5;
+    Frame bar = fx_progress_bar(n, progress, bar_color, base_level);
+    C3 g = scalec(glow, glow_level);
+    int i;
+    for (i = 0; i < n; i++) {
+        double d = (i - pos) / sigma;
+        bar.p[i] = mixc(bar.p[i], g, exp(-0.5 * (d * d)));
+    }
+    return bar;
+}
+
+static Frame fx_breathe(int n, C3 color, double level, double t, double period)
+{
+    double wave;
+    if (period < 0.5) period = 0.5;
+    wave = 0.5 - 0.5 * cos(2.0 * M_PI * t / period);
+    return fx_solid(n, color, level * (0.15 + 0.85 * wave));
+}
+
+static Frame fx_flash(int n, C3 color, double level, double t)
+{
+    int on = ((long long)(t * 2.5 * 2)) % 2 == 0;
+    return fx_solid(n, color, on ? level : 0.0);
+}
+
+static C3 hsv1(double h)
+{
+    double v = 1.0, s = 1.0, f, p, q, t;
+    int i = (int)(h * 6.0);
+    f = h * 6.0 - i;
+    p = v * (1.0 - s);
+    q = v * (1.0 - s * f);
+    t = v * (1.0 - s * (1.0 - f));
+    i %= 6;
+    switch (i) {
+    case 0: return (C3){v, t, p};
+    case 1: return (C3){q, v, p};
+    case 2: return (C3){p, v, t};
+    case 3: return (C3){p, q, v};
+    case 4: return (C3){t, p, v};
+    default: return (C3){v, p, q};
+    }
+}
+
+static Frame fx_rainbow(int n, double t, double level)
+{
+    Frame f = fnew(n);
+    int i, den = n > 1 ? n : 1;
+    for (i = 0; i < n; i++) {
+        double h = fmod((double)i / den + t * 0.15, 1.0);
+        C3 c;
+        if (h < 0) h += 1.0;
+        c = hsv1(h);
+        f.p[i] = (C3){c.r * 255 * level, c.g * 255 * level, c.b * 255 * level};
+    }
+    return f;
+}
+
+/* writes bytes (3 per LED); returns length */
+static size_t to_bytes(const Frame *f, unsigned char *out)
+{
+    int i;
+    for (i = 0; i < f->n; i++) {
+        out[i * 3] = (unsigned char)(int)(clampd(f->p[i].r, 0, 255) + 0.5);
+        out[i * 3 + 1] = (unsigned char)(int)(clampd(f->p[i].g, 0, 255) + 0.5);
+        out[i * 3 + 2] = (unsigned char)(int)(clampd(f->p[i].b, 0, 255) + 0.5);
+    }
+    return (size_t)f->n * 3;
+}
+
+/* ------------------------------------------------------------ status (Moonraker) */
+
+#define MAXEXT 16
+typedef struct { char name[32]; double t, g; } Heater;
+typedef struct {
+    int connected;
+    char klippy[32], print_state[32], active_extruder[32], homed[16];
+    double progress, filament_used;
+    Heater ext[MAXEXT];
+    int next;
+    double bed_t, bed_g;
+    int has_pos;
+    double pos[3], amin[3], amax[3], live_velocity;
+    int has_led;
+    double led[4];
+} Status;
+
+static void status_init(Status *s)
+{
+    memset(s, 0, sizeof(*s));
+    snprintf(s->klippy, sizeof(s->klippy), "unknown");
+    snprintf(s->print_state, sizeof(s->print_state), "standby");
+    snprintf(s->active_extruder, sizeof(s->active_extruder), "extruder");
+    s->amax[0] = s->amax[1] = s->amax[2] = 250.0;
+}
+
+/* ------------------------------------------------------------ engine */
+
+typedef struct {
+    char state[16];
+    int has_p;
+    double p;
+    int has_motion;
+    char motion[12];
+    double start, until;
+} Override;
+
+typedef struct {
+    char kind[8];
+    int has_kind;
+    double p, norm;
+    int test, has_motion;
+    char motion[12];
+} Info;
+
+typedef struct { char name[32]; double v; int used; } HMap;
+
+static struct {
+    int detected_leds;
+    Status status;
+    int ov_on;
+    Override ov;
+    char state[16];
+    char prev_ps[32];
+    int has_prev;
+    int has_timer;
+    char tstate[16];
+    double tuntil;
+    HMap heat_start[MAXEXT + 2], heat_prev[MAXEXT + 2];
+    double cool_peak;
+    int cooling;
+    int has_pos;
+    double pos;
+    int has_seg[3];
+    double seg_pos[3];
+    int has_last;
+    double last;
+    int has_key;
+    char key_state[16], key_kind[8];
+    int key_n;
+    int has_fade;
+    Frame fade_from;
+    double fade_t0;
+    int has_out;
+    Frame out;
+    int has_idle_since;
+    double idle_since;
+} E;
+
+static const char *TEST_STATES[] = {"idle", "heating", "heating_bed", "ready", "printing",
+                                    "paused", "complete", "cancelled", "cooldown", "error"};
+
+static int engine_n(void)
+{
+    const Json *w = cfg_sec("wled");
+    long lc = (long)gn(w, "led_count");
+    if (lc > 0) return (int)lc;
+    if (E.detected_leds > 0) {
+        long v = E.detected_leds - (long)gn(w, "offset");
+        return (int)(v > 1 ? v : 1);
+    }
+    return DEFAULT_LEDS;
+}
+
+static int poll_interval_ms(void)
+{
+    const Json *eng = cfg_sec("engine"), *pr = cfg_sec("states.printing");
+    const char *effect = gs(pr, "effect");
+    int carriage_effect = !strcmp(effect, "carriage") || !strcmp(effect, "carriage_progress");
+    int preprint, follows;
+    if (E.status.connected && E.status.has_led) return (int)gn(eng, "poll_carriage_ms");
+    preprint = E.status.connected && !strcmp(E.status.print_state, "printing") && E.status.filament_used < 1.0;
+    follows = (!strcmp(E.state, "printing") || !strcmp(E.state, "idle") || preprint) && carriage_effect;
+    if (follows) return (int)gn(eng, "poll_carriage_ms");
+    if (!strcmp(E.state, "printing")) return (int)gn(eng, "poll_fast_ms");
+    return (int)gn(eng, "poll_ms");
+}
+
+static HMap *hm_find(HMap *m, const char *name, int create)
+{
+    int k;
+    for (k = 0; k < MAXEXT + 2; k++)
+        if (m[k].used && !strcmp(m[k].name, name)) return &m[k];
+    if (!create) return NULL;
+    for (k = 0; k < MAXEXT + 2; k++)
+        if (!m[k].used) {
+            m[k].used = 1;
+            snprintf(m[k].name, sizeof(m[k].name), "%s", name);
+            return &m[k];
+        }
+    return NULL;
+}
+
+static void track_heater(const char *name, double temp, double target)
+{
+    HMap *p = hm_find(E.heat_prev, name, 0);
+    double previous = p ? p->v : 0.0;
+    if (target > 0 && previous <= 0) {
+        HMap *s = hm_find(E.heat_start, name, 1);
+        if (s) s->v = temp < target - 10.0 ? temp : target - 10.0;
+    }
+    if (target <= 0) {
+        HMap *s = hm_find(E.heat_start, name, 0);
+        if (s) s->used = 0;
+    }
+    p = hm_find(E.heat_prev, name, 1);
+    if (p) p->v = target;
+}
+
+static void engine_update_status(const Status *s)
+{
+    int k;
+    E.status = *s;
+    if (s->connected) {
+        for (k = 0; k < s->next; k++) track_heater(s->ext[k].name, s->ext[k].t, s->ext[k].g);
+        track_heater("heater_bed", s->bed_t, s->bed_g);
+    }
+}
+
+static double heat_progress(const char *name, double temp, double target)
+{
+    HMap *s = hm_find(E.heat_start, name, 0);
+    double start = s ? s->v : 20.0, den = target - start;
+    if (den < 5.0) den = 5.0;
+    return clamp01((temp - start) / den);
+}
+
+/* returns 0 none, 1 hotend, 2 bed, 3 ready */
+static int engine_heating(const Status *s, double *p)
+{
+    int bed_on = gb(cfg_sec("states.heating"), "bed_enabled");
+    int k, best = -1, any_hot = 0;
+    double bestp = 0;
+    for (k = 0; k < s->next; k++) {
+        if (s->ext[k].g > 0) {
+            any_hot = 1;
+            if (s->ext[k].t < s->ext[k].g - HEAT_TOL) {
+                double hp = heat_progress(s->ext[k].name, s->ext[k].t, s->ext[k].g);
+                if (best < 0 || hp < bestp) { best = k; bestp = hp; }
+            }
+        }
+    }
+    if (best >= 0) { *p = bestp; return 1; }
+    if (bed_on && s->bed_g > 0) {
+        if (s->bed_t < s->bed_g - HEAT_TOL) {
+            *p = heat_progress("heater_bed", s->bed_t, s->bed_g);
+            return 2;
+        }
+        *p = 1.0;
+        return 3;
+    }
+    if (any_hot) { *p = 1.0; return 3; }
+    return 0;
+}
+
+static int state_enabled(const char *name)
+{
+    char path[64];
+    const Json *j;
+    snprintf(path, sizeof(path), "states.%s", name);
+    j = cfg_sec(path);
+    if (j && jget(j, "enabled")) return gb(j, "enabled");
+    return 1;
+}
+
+static void decide(double now, char *state, Info *info)
+{
+    const Json *states = cfg_sec("states");
+    const Status *s = &E.status;
+    const char *ps;
+    int preprint;
+    memset(info, 0, sizeof(*info));
+    if (E.ov_on && now >= E.ov.until) E.ov_on = 0;
+    if (E.ov_on) {
+        double progress = E.ov.has_p ? E.ov.p : fmod(now - E.ov.start, 8.0) / 8.0;
+        const char *name = E.ov.state;
+        info->test = 1;
+        info->p = progress;
+        if (!strcmp(name, "heating") || !strcmp(name, "heating_bed")) {
+            snprintf(state, 16, "heating");
+            snprintf(info->kind, sizeof(info->kind), "%s", !strcmp(name, "heating") ? "hotend" : "bed");
+            info->has_kind = 1;
+            return;
+        }
+        if (!strcmp(name, "cooldown")) {
+            snprintf(state, 16, "cooldown");
+            info->norm = 1.0 - progress;
+            return;
+        }
+        snprintf(state, 16, "%s", name);
+        info->has_motion = E.ov.has_motion;
+        snprintf(info->motion, sizeof(info->motion), "%s", E.ov.motion);
+        return;
+    }
+    if (!s->connected) { snprintf(state, 16, "idle"); return; }
+    if (!strcmp(s->klippy, "shutdown") || !strcmp(s->klippy, "error")) { snprintf(state, 16, "error"); return; }
+    ps = s->print_state;
+    if (!E.has_prev || strcmp(ps, E.prev_ps) != 0) {
+        if (!strcmp(ps, "complete") || !strcmp(ps, "cancelled")) {
+            char path[64];
+            snprintf(path, sizeof(path), "states.%s", ps);
+            E.has_timer = 1;
+            snprintf(E.tstate, sizeof(E.tstate), "%s", ps);
+            E.tuntil = now + gn(cfg_sec(path), "duration_s");
+        } else if (!strcmp(ps, "printing") || !strcmp(ps, "paused")) {
+            E.has_timer = 0;
+        }
+        snprintf(E.prev_ps, sizeof(E.prev_ps), "%s", ps);
+        E.has_prev = 1;
+    }
+    if (!strcmp(ps, "error")) { snprintf(state, 16, "error"); return; }
+    if (!strcmp(ps, "paused")) { snprintf(state, 16, "paused"); return; }
+
+    preprint = !strcmp(ps, "printing") && s->filament_used < 1.0;
+    if (!strcmp(ps, "printing") && !preprint) {
+        snprintf(state, 16, "printing");
+        info->p = s->progress;
+        info->has_kind = 0;
+        return;
+    }
+    {
+        int heat = 0;
+        double hp = 0;
+        if (!strcmp(ps, "printing") || gb(jget(states, "heating"), "idle_heating")) heat = engine_heating(s, &hp);
+        if (heat == 1 || heat == 2) {
+            snprintf(state, 16, "heating");
+            snprintf(info->kind, sizeof(info->kind), "%s", heat == 1 ? "hotend" : "bed");
+            info->has_kind = 1;
+            info->p = hp;
+            return;
+        }
+        if (heat == 3) { snprintf(state, 16, "ready"); return; }
+    }
+    if (!strcmp(ps, "printing")) {
+        snprintf(state, 16, "printing");
+        info->p = s->progress;
+        return;
+    }
+    if (E.has_timer && now < E.tuntil && state_enabled(E.tstate)) {
+        snprintf(state, 16, "%s", E.tstate);
+        info->p = 1.0;
+        return;
+    }
+    {
+        double hottest = 0.0, low = gn(jget(states, "cooldown"), "low_temp");
+        int k, targets = 0;
+        for (k = 0; k < s->next; k++) {
+            if (k == 0 || s->ext[k].t > hottest) hottest = s->ext[k].t;
+            if (s->ext[k].g > 0) targets = 1;
+        }
+        if (!targets && hottest > low) {
+            if (!E.cooling) {
+                E.cooling = 1;
+                E.cool_peak = hottest > low + 10.0 ? hottest : low + 10.0;
+            }
+            if (hottest > E.cool_peak) E.cool_peak = hottest;
+            snprintf(state, 16, "cooldown");
+            info->norm = (hottest - low) / (E.cool_peak - low);
+            return;
+        }
+        E.cooling = 0;
+    }
+    snprintf(state, 16, "idle");
+}
+
+static int homed_xy(const Status *s) { return s->has_pos && strchr(s->homed, 'x') && strchr(s->homed, 'y'); }
+
+/* st: printing section; axis/invert passed explicitly */
+static double carriage_u(double now, const Status *status, const Json *st, const char *axis_s, int invert)
+{
+    double u;
+    if (E.ov_on && !strcmp(E.ov.state, "printing")) {
+        const char *motion = E.ov.has_motion ? E.ov.motion : "";
+        if (!strcmp(motion, "x") && !strcmp(axis_s, "y")) u = 0.5;
+        else if (!strcmp(motion, "y") && !strcmp(axis_s, "x")) u = 0.5;
+        else u = 0.5 - 0.5 * cos(2.0 * M_PI * (now - E.ov.start) / 6.0);
+    } else if (status->connected) {
+        if (homed_xy(status)) {
+            int axis = !strcmp(axis_s, "x") ? 0 : 1;
+            double limit = gn(st, axis == 0 ? "max_x" : "max_y");
+            double position = status->pos[axis], raw_u, mn, mx, offset;
+            if (limit <= 0 && jget(st, axis == 0 ? "max_x" : "max_y") == NULL) limit = 256;
+            raw_u = clamp01(position / (limit > 1e-6 ? limit : 1e-6));
+            mn = gn(st, axis == 0 ? "x_min_offset_adjust" : "y_min_offset_adjust");
+            mx = gn(st, axis == 0 ? "x_max_offset_adjust" : "y_max_offset_adjust");
+            offset = mn + (mx - mn) * raw_u;
+            u = clamp01((position + offset) / (limit > 1e-6 ? limit : 1e-6));
+        } else u = 0.5;
+    } else {
+        u = clamp01(status->progress);
+    }
+    if (invert) u = 1.0 - u;
+    return u;
+}
+
+static double smooth(double old, int has, double target, double dt)
+{
+    if (!has || dt <= 0 || dt > 1.0) return target;
+    return old + (target - old) * (1.0 - exp(-dt * 10.0));
+}
+
+static int seg_geom(const Json *st, const char *name, int n, int *start, int *count)
+{
+    const Json *segs = jget(st, "segments"), *seg = segs ? jget(segs, name) : NULL;
+    long s, c;
+    if (!seg || !gb(seg, "enabled")) return 0;
+    s = (long)gn(seg, "start");
+    if (s < 0) s = 0;
+    if (s > n) s = n;
+    c = (long)gn(seg, "count");
+    if (c > n - s) c = n - s;
+    if (c < 0) c = 0;
+    if (c <= 0) return 0;
+    *start = (int)s;
+    *count = (int)c;
+    return 1;
+}
+
+static void put_range(Frame *f, int start, const Frame *part)
+{
+    memcpy(f->p + start, part->p, (size_t)part->n * sizeof(C3));
+}
+
+static Frame draw_printing(int n, const Info *info, double now, double dt, const char *background, int has_bb,
+                           double bb)
+{
+    const Json *st = cfg_sec("states.printing");
+    const Status *s = &E.status;
+    C3 base = hexc(gs(st, "base_color")), glow = hexc(gs(st, "glow_color")), carriage_glow;
+    double progress = info->p, base_level, glow_level;
+    const char *effect = gs(st, "effect");
+    if (background) base = hexc(background);
+    if (!background && gb(st, "use_tool_colors") && !info->test) {
+        const char *name = s->active_extruder;
+        const Json *tc = jget(st, "tool_colors");
+        int index = 0;
+        if (strlen(name) > 8 && strspn(name + 8, "0123456789") == strlen(name + 8)) index = atoi(name + 8);
+        if (!strncmp(name, "extruder", 8) && tc && index < (int)tc->len) base = hexc(tc->items[index]->s);
+    }
+    if (info->test) progress = fmod(now - E.ov.start, 12.0) / 12.0;
+    base_level = (has_bb ? bb : gn(st, "base_brightness")) / 100.0;
+    glow_level = gn(st, "glow_brightness") / 100.0;
+    carriage_glow = eqc(glow, base) ? hexc(jget(st, "secondary_color") ? gs(st, "secondary_color") : "#0000ff") : glow;
+    if (!strcmp(effect, "solid")) return fx_solid(n, glow, glow_level);
+    if (!strcmp(effect, "progress")) return fx_progress_bar(n, progress, hexc(gs(st, "progress_color")), glow_level);
+    if (gb(st, "segments_enabled")) {
+        Frame frame;
+        double axis_u[2];
+        int q;
+        static const char *names[3] = {"x1", "y", "x2"};
+        static const int axes[3] = {0, 1, 0};
+        if (!strcmp(effect, "carriage_progress"))
+            frame = fx_progress_bar(n, progress, hexc(gs(st, "progress_color")), base_level);
+        else frame = fx_solid(n, base, base_level);
+        axis_u[0] = carriage_u(now, s, st, "x", 0);
+        axis_u[1] = carriage_u(now, s, st, "y", 0);
+        for (q = 0; q < 3; q++) {
+            int start, count, reverse = gb(st, axes[q] ? "reverse_y" : "reverse_x");
+            double u, target, pos;
+            Frame part;
+            if (!seg_geom(st, names[q], n, &start, &count)) continue;
+            if (q == 2) reverse = !reverse;
+            u = reverse ? 1.0 - axis_u[axes[q]] : axis_u[axes[q]];
+            target = u * (count - 1 > 0 ? count - 1 : 0);
+            pos = smooth(E.seg_pos[q], E.has_seg[q], target, dt);
+            E.seg_pos[q] = pos;
+            E.has_seg[q] = 1;
+            if (!strcmp(effect, "carriage_progress"))
+                part = fx_carriage_progress(count, pos, progress, hexc(gs(st, "progress_color")), glow, base_level,
+                                            glow_level, gn(st, "glow_width"));
+            else part = fx_carriage(count, pos, base, carriage_glow, base_level, gn(st, "glow_width"));
+            put_range(&frame, start, &part);
+            ffree(&part);
+        }
+        return frame;
+    }
+    {
+        double u = carriage_u(now, s, st, gs(st, "axis"), gb(st, "invert"));
+        double rs = gn(st, "range_start"), re = gn(st, "range_end");
+        double target = (rs / 100.0 + u * (re - rs) / 100.0) * (n - 1);
+        E.pos = smooth(E.pos, E.has_pos, target, dt);
+        E.has_pos = 1;
+        if (!strcmp(effect, "carriage_progress"))
+            return fx_carriage_progress(n, E.pos, progress, hexc(gs(st, "progress_color")), glow, base_level,
+                                        glow_level, gn(st, "glow_width"));
+        return fx_carriage(n, E.pos, base, carriage_glow, base_level, gn(st, "glow_width"));
+    }
+}
+
+static double level_of(const Json *st) { return (jget(st, "brightness") ? gn(st, "brightness") : 100.0) / 100.0; }
+
+static Frame draw_effect(const char *state, const Info *info, double now, double dt, int n)
+{
+    const Json *states = cfg_sec("states");
+    const Json *st;
+    if (!strcmp(state, "heating")) {
+        C3 stops[6];
+        int cnt = 0, k;
+        const Json *lst;
+        st = jget(states, "heating");
+        lst = jget(st, !strcmp(info->kind, "bed") ? "bed_gradient" : "gradient");
+        for (k = 0; lst && k < (int)lst->len && k < 6; k++) stops[cnt++] = hexc(lst->items[k]->s);
+        return fx_heating(n, info->p, stops, cnt, level_of(st), !strcmp(gs(st, "mode"), "fill"));
+    }
+    if (!strcmp(state, "ready")) {
+        st = jget(states, "ready");
+        if (gb(st, "breathe")) return fx_breathe(n, hexc(gs(st, "color")), level_of(st), now, 2.0);
+        return fx_solid(n, hexc(gs(st, "color")), level_of(st));
+    }
+    if (!strcmp(state, "printing")) return draw_printing(n, info, now, dt, NULL, 0, 0);
+    if (!strcmp(state, "paused")) {
+        st = jget(states, "paused");
+        return fx_breathe(n, hexc(gs(st, "color")), level_of(st), now, gn(st, "period_s"));
+    }
+    if (!strcmp(state, "complete")) {
+        const char *eff;
+        st = jget(states, "complete");
+        eff = gs(st, "effect");
+        if (!strcmp(eff, "rainbow")) return fx_rainbow(n, now, level_of(st));
+        if (!strcmp(eff, "pulse")) return fx_breathe(n, hexc(gs(st, "color")), level_of(st), now, 2.0);
+        return fx_solid(n, hexc(gs(st, "color")), level_of(st));
+    }
+    if (!strcmp(state, "cancelled")) {
+        st = jget(states, "cancelled");
+        return fx_flash(n, hexc(gs(st, "color")), level_of(st), now);
+    }
+    if (!strcmp(state, "cooldown")) {
+        st = jget(states, "cooldown");
+        return fx_solid(n, mixc(hexc(gs(st, "to")), hexc(gs(st, "from")), info->norm), level_of(st));
+    }
+    if (!strcmp(state, "error")) {
+        st = jget(states, "error");
+        return fx_breathe(n, hexc(gs(st, "color")), level_of(st), now, 1.5);
+    }
+    st = jget(states, "idle");
+    if (!strcmp(gs(jget(states, "printing"), "effect"), "carriage") && E.status.connected && homed_xy(&E.status))
+        return draw_printing(n, &(Info){.p = 0.0}, now, dt, gs(st, "color"), 1, gn(st, "brightness"));
+    return fx_solid(n, hexc(gs(st, "color")), level_of(st));
+}
+
+static Frame draw(const char *state, const Info *info, double now, double dt, int n)
+{
+    char path[64];
+    const Json *st;
+    snprintf(path, sizeof(path), "states.%s", state);
+    st = cfg_sec(path);
+    if (st && jget(st, "fallback_off") && !gb(st, "enabled") && !info->test) {
+        if (gb(st, "fallback_off")) return fx_solid(n, (C3){0, 0, 0}, 1.0);
+        return fx_solid(n, hexc(gs(st, "fallback_color")), gn(st, "fallback_brightness") / 100.0);
+    }
+    return draw_effect(state, info, now, dt, n);
+}
+
+static void apply_overlay(Frame *frame, double now, int n, double dt)
+{
+    const Json *st = cfg_sec("states.printing");
+    const Status *status = &E.status;
+    const char *effect = gs(st, "effect");
+    C3 base, glow, cg;
+    double width = gn(st, "glow_width"), sigma = width / 2.5 > 0.5 ? width / 2.5 : 0.5;
+    if ((strcmp(effect, "carriage") && strcmp(effect, "carriage_progress")) || !status->connected ||
+        !homed_xy(status))
+        return;
+    base = hexc(gs(st, "base_color"));
+    glow = hexc(gs(st, "glow_color"));
+    cg = eqc(glow, base) ? hexc(jget(st, "secondary_color") ? gs(st, "secondary_color") : "#0000ff") : glow;
+
+#define APPLY_RANGE(START, COUNT, POS)                                                                                 \
+    do {                                                                                                               \
+        int i_;                                                                                                        \
+        for (i_ = 0; i_ < (COUNT); i_++) {                                                                             \
+            double d_ = (i_ - (POS)) / sigma;                                                                          \
+            frame->p[(START) + i_] = mixc(frame->p[(START) + i_], cg, exp(-0.5 * (d_ * d_)));                          \
+        }                                                                                                              \
+    } while (0)
+
+    if (gb(st, "segments_enabled")) {
+        double axis_u[2];
+        int q;
+        static const char *names[3] = {"x1", "y", "x2"};
+        static const int axes[3] = {0, 1, 0};
+        axis_u[0] = carriage_u(now, status, st, "x", 0);
+        axis_u[1] = carriage_u(now, status, st, "y", 0);
+        for (q = 0; q < 3; q++) {
+            int start, count, reverse = gb(st, axes[q] ? "reverse_y" : "reverse_x");
+            double u, target, pos;
+            if (!seg_geom(st, names[q], n, &start, &count)) continue;
+            if (q == 2) reverse = !reverse;
+            u = reverse ? 1.0 - axis_u[axes[q]] : axis_u[axes[q]];
+            target = u * (count - 1 > 0 ? count - 1 : 0);
+            pos = smooth(E.seg_pos[q], E.has_seg[q], target, dt);
+            E.seg_pos[q] = pos;
+            E.has_seg[q] = 1;
+            APPLY_RANGE(start, count, pos);
+        }
+    } else {
+        double u = carriage_u(now, status, st, gs(st, "axis"), gb(st, "invert"));
+        double rs = gn(st, "range_start"), re = gn(st, "range_end");
+        double target = (rs / 100.0 + u * (re - rs) / 100.0) * (n - 1);
+        E.pos = smooth(E.pos, E.has_pos, target, dt);
+        E.has_pos = 1;
+        APPLY_RANGE(0, n, E.pos);
+    }
+#undef APPLY_RANGE
+}
+
+static int engine_power(const char *state, double now)
+{
+    double minutes = gn(cfg_sec("wled"), "idle_power_off_min");
+    if (strcmp(state, "idle") != 0) { E.has_idle_since = 0; return 1; }
+    if (!E.has_idle_since) { E.has_idle_since = 1; E.idle_since = now; }
+    return !(minutes > 0 && now - E.idle_since >= minutes * 60.0);
+}
+
+/* caller holds G. Fills state (16 bytes); returns power. E.out holds the frame. */
+static int engine_render(char *state_out)
+{
+    double now = mono(), dt;
+    int n = engine_n();
+    char state[16];
+    Info info;
+    Frame frame;
+    dt = E.has_last ? now - E.last : 0.0;
+    E.last = now;
+    E.has_last = 1;
+    decide(now, state, &info);
+    frame = draw(state, &info, now, dt, n);
+    if (!strcmp(state, "idle") ||
+        ((!strcmp(state, "heating") || !strcmp(state, "ready")) && !strcmp(E.status.print_state, "printing") &&
+         E.status.filament_used < 1.0))
+        apply_overlay(&frame, now, n, dt);
+    {
+        const char *kind = info.has_kind ? info.kind : "";
+        int changed = !E.has_key || strcmp(E.key_state, state) != 0 || strcmp(E.key_kind, kind) != 0 || E.key_n != n;
+        if (changed) {
+            if (E.has_out && E.out.n == n) {
+                if (E.has_fade) ffree(&E.fade_from);
+                E.fade_from = fdup(&E.out);
+                E.has_fade = 1;
+                E.fade_t0 = now;
+            }
+            snprintf(E.key_state, sizeof(E.key_state), "%s", state);
+            snprintf(E.key_kind, sizeof(E.key_kind), "%s", kind);
+            E.key_n = n;
+            E.has_key = 1;
+        }
+    }
+    if (E.has_fade) {
+        double t = (now - E.fade_t0) / FADE_S;
+        if (t >= 1.0) {
+            ffree(&E.fade_from);
+            E.has_fade = 0;
+        } else if (E.fade_from.n == frame.n) {
+            int i;
+            for (i = 0; i < frame.n; i++) frame.p[i] = mixc(E.fade_from.p[i], frame.p[i], t);
+        }
+    }
+    if (E.has_out) ffree(&E.out);
+    E.out = frame;
+    E.has_out = 1;
+    snprintf(E.state, sizeof(E.state), "%s", state);
+    snprintf(state_out, 16, "%s", state);
+    return engine_power(state, now);
+}
+
+/* ------------------------------------------------------------ name resolution */
+
+typedef struct {
+    pthread_mutex_t mu;
+    double ttl;
+    char host[260], addr[64];
+    int v6;
+    double stamp;
+} Resolver;
+
+static void resolver_init(Resolver *r, double ttl)
+{
+    memset(r, 0, sizeof(*r));
+    pthread_mutex_init(&r->mu, NULL);
+    r->ttl = ttl;
+    r->stamp = -1e9;
+}
+
+/* 0 ok (out/v6 filled), -1 unresolved */
+static int resolver_get(Resolver *r, const char *host, char *out, size_t osz, int *v6)
+{
+    double now = mono();
+    int rc;
+    pthread_mutex_lock(&r->mu);
+    if (strcmp(host, r->host) != 0) {
+        snprintf(r->host, sizeof(r->host), "%s", host);
+        r->addr[0] = '\0';
+        r->stamp = -1e9;
+    }
+    if (!r->addr[0] || now - r->stamp >= r->ttl) {
+        char ip[64];
+        int v = 0;
+        int ok = resolve_host_ip(host, ip, sizeof(ip), &v) == 0;
+        r->stamp = ok ? now : now - r->ttl + 5.0;
+        if (ok) {
+            snprintf(r->addr, sizeof(r->addr), "%s", ip);
+            r->v6 = v;
+        }
+    }
+    rc = r->addr[0] ? 0 : -1;
+    if (rc == 0) {
+        snprintf(out, osz, "%s", r->addr);
+        if (v6) *v6 = r->v6;
+    }
+    pthread_mutex_unlock(&r->mu);
+    return rc;
+}
+
+static int is_lan(const char *ip, int v6)
+{
+    if (!v6) {
+        unsigned a, b, c, d;
+        if (sscanf(ip, "%u.%u.%u.%u", &a, &b, &c, &d) != 4) return 0;
+        if (a == 10 || a == 127 || a == 0) return 1;
+        if (a == 172 && b >= 16 && b <= 31) return 1;
+        if (a == 192 && b == 168) return 1;
+        if (a == 169 && b == 254) return 1;
+        if (a == 198 && (b == 18 || b == 19)) return 1;
+        if (a >= 240) return 1;
+        if (a == 192 && b == 0 && (c == 0 || c == 2)) return 1;
+        if (a == 198 && b == 51 && c == 100) return 1;
+        if (a == 203 && b == 0 && c == 113) return 1;
+        return 0;
+    } else {
+        struct in6_addr a6;
+        if (inet_pton(AF_INET6, ip, &a6) != 1) return 0;
+        if ((a6.s6_addr[0] & 0xfe) == 0xfc) return 1;
+        if (a6.s6_addr[0] == 0xfe && (a6.s6_addr[1] & 0xc0) == 0x80) return 1;
+        if (IN6_IS_ADDR_LOOPBACK(&a6) || IN6_IS_ADDR_UNSPECIFIED(&a6)) return 1;
+        return 0;
+    }
+}
+
+static void url_quote(SB *b, const char *s, int plus)
+{
+    for (; *s; s++) {
+        unsigned char c = (unsigned char)*s;
+        if (isalnum(c) || c == '_' || c == '.' || c == '-' || c == '~') sb_addn(b, (const char *)&c, 1);
+        else if (c == ' ' && plus) sb_add(b, "+");
+        else sb_addf(b, "%%%02X", c);
+    }
+}
+
+/* ------------------------------------------------------------ Moonraker */
+
+typedef struct {
+    Resolver res;
+    char url[300];
+    char **objects;
+    size_t nobj;
+    int have_objects;
+} Moon;
+
+static Moon MOON;
+
+static void moon_forget(void)
+{
+    size_t k;
+    for (k = 0; k < MOON.nobj; k++) free(MOON.objects[k]);
+    free(MOON.objects);
+    MOON.objects = NULL;
+    MOON.nobj = 0;
+    MOON.have_objects = 0;
+}
+
+static void moon_base_url(char *out, size_t sz)
+{
+    char forced[300];
+    struct stat st;
+    out[0] = '\0';
+    pthread_mutex_lock(&G);
+    snprintf(forced, sizeof(forced), "%s", gs(CFG, "moonraker_url"));
+    pthread_mutex_unlock(&G);
+    if (forced[0]) { snprintf(out, sz, "%s", forced); return; }
+    if (stat(TUNNEL_MARKER, &st) == 0 && S_ISREG(st.st_mode) && access(TUNNEL_MARKER, X_OK) == 0) {
+        char host[260] = "", ip[64];
+        int v6 = 0;
+        size_t n;
+        char *txt = read_file(API_CONFIG, &n, 1024 * 1024);
+        if (txt) {
+            char err[80];
+            Json *j = json_parse(txt, n, err, sizeof(err));
+            if (j && j->t == J_OBJ) {
+                const Json *h = jget(j, "remote_host");
+                if (h) py_str(h, host, sizeof(host));
+                str_trim(host);
+            }
+            json_free(j);
+            free(txt);
+        }
+        if (!host[0] || resolver_get(&MOON.res, host, ip, sizeof(ip), &v6) != 0) return;
+        snprintf(out, sz, v6 ? "http://[%s]:7125" : "http://%s:7125", ip);
+        return;
+    }
+    snprintf(out, sz, "http://127.0.0.1:7125");
+}
+
+static Json *moon_get(const char *base, const char *path)
+{
+    SB u;
+    HttpResp r;
+    Json *j = NULL;
+    char err[80];
+    sb_init(&u);
+    sb_addf(&u, "%s%s", base, path);
+    if (http_request("GET", u.p, NULL, NULL, 0, 3, 4 * 1024 * 1024, &r) == 0 && r.status >= 200 && r.status < 300 &&
+        r.body)
+        j = json_parse(r.body, r.len, err, sizeof(err));
+    http_resp_free(&r);
+    sb_free(&u);
+    return j;
+}
+
+static int is_extruder(const char *n)
+{
+    if (strncmp(n, "extruder", 8) != 0) return 0;
+    return strspn(n + 8, "0123456789") == strlen(n + 8);
+}
+
+static double numd(const Json *j, double def)
+{
+    double d;
+    if (j && j->t == J_BOOL) return j->b;
+    return jnum(j, &d) ? d : def;
+}
+
+static int triple(const Json *a, double *out)
+{
+    int k;
+    if (!a || a->t != J_ARR || a->len < 1) return 0;
+    for (k = 0; k < 3; k++) {
+        double d = 0;
+        if (k < (int)a->len) {
+            if (!jnum(a->items[k], &d)) return 0;
+        }
+        out[k] = d;
+    }
+    return 1;
+}
+
+static void pair(const Json *sec, double *t, double *g)
+{
+    double a = 0, b = 0;
+    const Json *x = sec && sec->t == J_OBJ ? jget(sec, "temperature") : NULL, *y = sec && sec->t == J_OBJ ? jget(sec, "target") : NULL;
+    if ((x && !jnum(x, &a)) || (y && !jnum(y, &b))) a = b = 0;
+    *t = a;
+    *g = b;
+}
+
+static void moon_parse(const Json *st, Status *out)
+{
+    size_t k;
+    const Json *wh = jget(st, "webhooks"), *ps = jget(st, "print_stats"), *vs = jget(st, "virtual_sdcard"),
+               *th = jget(st, "toolhead"), *mr = jget(st, "motion_report"), *led = jget(st, "led chamber_led");
+    const Json *live, *tpos;
+    status_init(out);
+    out->connected = 1;
+    snprintf(out->klippy, sizeof(out->klippy), "ready");
+    if (wh && jget(wh, "state")) py_str(jget(wh, "state"), out->klippy, sizeof(out->klippy));
+    snprintf(out->print_state, sizeof(out->print_state), "standby");
+    if (ps && jget(ps, "state")) py_str(jget(ps, "state"), out->print_state, sizeof(out->print_state));
+    out->filament_used = ps ? numd(jget(ps, "filament_used"), 0.0) : 0.0;
+    out->progress = vs ? numd(jget(vs, "progress"), 0.0) : 0.0;
+    if (th) {
+        if (jget(th, "homed_axes")) py_str(jget(th, "homed_axes"), out->homed, sizeof(out->homed));
+        if (jget(th, "extruder")) py_str(jget(th, "extruder"), out->active_extruder, sizeof(out->active_extruder));
+        triple(jget(th, "axis_minimum"), out->amin);
+        triple(jget(th, "axis_maximum"), out->amax);
+    }
+    live = mr ? jget(mr, "live_position") : NULL;
+    tpos = th ? jget(th, "position") : NULL;
+    if (jtruthy(live) ? triple(live, out->pos) : (jtruthy(tpos) && triple(tpos, out->pos))) out->has_pos = 1;
+    out->live_velocity = mr ? fabs(numd(jget(mr, "live_velocity"), 0.0)) : 0.0;
+    if (led) {
+        const Json *cd = jget(led, "color_data");
+        if (cd && cd->t == J_ARR && cd->len > 0 && cd->items[0]->t == J_ARR && cd->items[0]->len >= 4) {
+            double v[4];
+            int q, ok = 1;
+            for (q = 0; q < 4; q++)
+                if (!jnum(cd->items[0]->items[q], &v[q])) ok = 0;
+            if (ok) {
+                out->has_led = 1;
+                memcpy(out->led, v, sizeof(v));
+            }
+        }
+    }
+    for (k = 0; k < st->len; k++) {
+        if (is_extruder(st->keys[k]) && out->next < MAXEXT) {
+            Heater *h = &out->ext[out->next++];
+            snprintf(h->name, sizeof(h->name), "%s", st->keys[k]);
+            pair(st->items[k], &h->t, &h->g);
+        }
+    }
+    if (jget(st, "heater_bed")) pair(jget(st, "heater_bed"), &out->bed_t, &out->bed_g);
+}
+
+static int cmp_str(const void *a, const void *b) { return strcmp(*(char *const *)a, *(char *const *)b); }
+
+static void moon_fetch(Status *out)
+{
+    char base[300];
+    Json *j = NULL, *data = NULL;
+    status_init(out);
+    moon_base_url(base, sizeof(base));
+    if (strcmp(base, MOON.url) != 0) {
+        snprintf(MOON.url, sizeof(MOON.url), "%s", base);
+        moon_forget();
+    }
+    if (!base[0]) return;
+    if (!MOON.have_objects) {
+        const Json *l;
+        size_t k;
+        j = moon_get(base, "/printer/objects/list");
+        l = j ? jpath(j, "result.objects") : NULL;
+        if (!l || l->t != J_ARR) goto fail;
+        for (k = 0; k < l->len; k++) {
+            if (l->items[k]->t != J_STR) continue;
+            MOON.objects = realloc(MOON.objects, (MOON.nobj + 1) * sizeof(char *));
+            MOON.objects[MOON.nobj++] = xstrdup(l->items[k]->s);
+        }
+        MOON.have_objects = 1;
+        json_free(j);
+        j = NULL;
+    }
+    {
+        char **w = malloc((MOON.nobj + 1) * sizeof(char *));
+        size_t k, nw = 0;
+        SB q;
+        const Json *st;
+        for (k = 0; k < MOON.nobj; k++) {
+            const char *o = MOON.objects[k];
+            if (!strcmp(o, "webhooks") || !strcmp(o, "print_stats") || !strcmp(o, "toolhead") ||
+                !strcmp(o, "motion_report") || !strcmp(o, "virtual_sdcard") || !strcmp(o, "heater_bed") ||
+                !strcmp(o, "led chamber_led") || is_extruder(o))
+                w[nw++] = MOON.objects[k];
+        }
+        qsort(w, nw, sizeof(char *), cmp_str);
+        sb_init(&q);
+        sb_add(&q, "/printer/objects/query?");
+        for (k = 0; k < nw; k++) {
+            if (k) sb_add(&q, "&");
+            url_quote(&q, w[k], 0);
+        }
+        free(w);
+        data = moon_get(base, q.p);
+        sb_free(&q);
+        st = data ? jpath(data, "result.status") : NULL;
+        if (!st || st->t != J_OBJ) goto fail;
+        moon_parse(st, out);
+        json_free(data);
+        return;
+    }
+fail:
+    json_free(j);
+    json_free(data);
+    moon_forget();
+    status_init(out);
+}
+
+static int moon_run_script(const char *script)
+{
+    char base[300];
+    SB u, body;
+    HttpResp r;
+    int ok;
+    moon_base_url(base, sizeof(base));
+    if (!base[0]) return 0;
+    sb_init(&u);
+    sb_init(&body);
+    sb_addf(&u, "%s/printer/gcode/script", base);
+    sb_add(&body, "script=");
+    url_quote(&body, script, 1);
+    ok = http_request("POST", u.p, "Content-Type: application/x-www-form-urlencoded\r\n", body.p, body.n, 3, 65536,
+                      &r) == 0 && r.status >= 200 && r.status < 300;
+    http_resp_free(&r);
+    sb_free(&u);
+    sb_free(&body);
+    return ok;
+}
+
+/* ------------------------------------------------------------ WLED link */
+
+typedef struct {
+    Resolver res;
+    int sock;
+    char ip[64];
+    int v6;
+    int has_ip;
+} Link;
+
+static Link LINK;
+
+static void link_init(Link *l)
+{
+    resolver_init(&l->res, 60.0);
+    l->sock = socket(AF_INET, SOCK_DGRAM, 0);
+    l->has_ip = 0;
+    l->ip[0] = '\0';
+}
+
+/* resolve host, remember address; 0 ok */
+static int link_ip(Link *l, const char *host, char *ip, size_t isz, int *v6)
+{
+    char tmp[64];
+    int v = 0;
+    if (!host || !*host || resolver_get(&l->res, host, tmp, sizeof(tmp), &v) != 0) {
+        pthread_mutex_lock(&G);
+        l->has_ip = 0;
+        l->ip[0] = '\0';
+        pthread_mutex_unlock(&G);
+        return -1;
+    }
+    pthread_mutex_lock(&G);
+    snprintf(l->ip, sizeof(l->ip), "%s", tmp);
+    l->v6 = v;
+    l->has_ip = 1;
+    pthread_mutex_unlock(&G);
+    if (ip) snprintf(ip, isz, "%s", tmp);
+    if (v6) *v6 = v;
+    return 0;
+}
+
+static void link_url(const char *ip, int v6, const char *path, SB *u)
+{
+    sb_addf(u, v6 ? "http://[%s]%s" : "http://%s%s", ip, path);
+}
+
+static Json *link_fetch_info(Link *l, const char *host, int timeout, char *err, size_t esz)
+{
+    char ip[64];
+    int v6;
+    SB u;
+    HttpResp r;
+    Json *j = NULL;
+    if (link_ip(l, host, ip, sizeof(ip), &v6) != 0) {
+        snprintf(err, esz, "cannot resolve %s", host);
+        return NULL;
+    }
+    sb_init(&u);
+    link_url(ip, v6, "/json/info", &u);
+    if (http_request("GET", u.p, NULL, NULL, 0, timeout, 1024 * 1024, &r) != 0) {
+        snprintf(err, esz, "%s", r.err);
+    } else if (r.status < 200 || r.status >= 300) {
+        snprintf(err, esz, "HTTP Error %d", r.status);
+    } else {
+        char e2[100];
+        j = json_parse(r.body ? r.body : "", r.len, e2, sizeof(e2));
+        if (!j || j->t != J_OBJ) {
+            snprintf(err, esz, "invalid response");
+            json_free(j);
+            j = NULL;
+        }
+    }
+    http_resp_free(&r);
+    sb_free(&u);
+    return j;
+}
+
+static int link_post_state(Link *l, const char *host, const char *json_body, char *err, size_t esz)
+{
+    char ip[64];
+    int v6, ok;
+    SB u;
+    HttpResp r;
+    if (link_ip(l, host, ip, sizeof(ip), &v6) != 0) {
+        snprintf(err, esz, "cannot resolve %s", host);
+        return -1;
+    }
+    sb_init(&u);
+    link_url(ip, v6, "/json/state", &u);
+    ok = http_request("POST", u.p, "Content-Type: application/json\r\n", json_body, strlen(json_body), 3, 65536, &r);
+    if (ok != 0) snprintf(err, esz, "%s", r.err);
+    else if (r.status < 200 || r.status >= 300) { snprintf(err, esz, "HTTP Error %d", r.status); ok = -1; }
+    http_resp_free(&r);
+    sb_free(&u);
+    return ok == 0 ? 0 : -1;
+}
+
+#define MAX_PER_PACKET 489
+
+static int link_send(Link *l, const char *host, int port, const Frame *f, int offset)
+{
+    char ip[64];
+    int v6, total = f->n, start;
+    struct sockaddr_in sa;
+    unsigned char *data, pkt[4 + MAX_PER_PACKET * 3];
+    if (link_ip(l, host, ip, sizeof(ip), &v6) != 0 || v6) return 0;
+    memset(&sa, 0, sizeof(sa));
+    sa.sin_family = AF_INET;
+    sa.sin_port = htons((uint16_t)port);
+    if (inet_pton(AF_INET, ip, &sa.sin_addr) != 1) return 0;
+    data = malloc((size_t)total * 3 + 1);
+    to_bytes(f, data);
+    for (start = 0; start < total; start += MAX_PER_PACKET) {
+        int count = total - start < MAX_PER_PACKET ? total - start : MAX_PER_PACKET, index = offset + start;
+        pkt[0] = 4;
+        pkt[1] = 255;
+        pkt[2] = (unsigned char)((index >> 8) & 255);
+        pkt[3] = (unsigned char)(index & 255);
+        memcpy(pkt + 4, data + (size_t)start * 3, (size_t)count * 3);
+        if (sendto(l->sock, pkt, (size_t)(4 + count * 3), MSG_NOSIGNAL, (struct sockaddr *)&sa, sizeof(sa)) < 0) {
+            free(data);
+            return 0;
+        }
+    }
+    free(data);
+    return 1;
+}
+
+/* ------------------------------------------------------------ daemon state */
+
+static int manual_off, info_ok, desired_power = 1, applied_power = -1, applied_master = -1;
+static Json *winfo;
+static double last_info, last_send;
+static unsigned char *last_payload;
+static size_t last_len;
+static Status moon_status;
+static pthread_cond_t wake_cv;
+static int wake_flag;
+
+static int cl_active;
+static int cl_has_saved;
+static double cl_saved[4];
+static int cl_has_prev;
+static double cl_prev[3];
+static double cl_last_motion;
+
+static void wake_up(void)
+{
+    pthread_mutex_lock(&G);
+    wake_flag = 1;
+    pthread_cond_signal(&wake_cv);
+    pthread_mutex_unlock(&G);
+}
+
+static void wake_wait(double secs)
+{
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    ts.tv_sec += (time_t)secs;
+    ts.tv_nsec += (long)((secs - (double)(time_t)secs) * 1e9);
+    if (ts.tv_nsec >= 1000000000L) { ts.tv_sec++; ts.tv_nsec -= 1000000000L; }
+    pthread_mutex_lock(&G);
+    /* recursive mutex held once here: cond_wait releases it */
+    if (!wake_flag) pthread_cond_timedwait(&wake_cv, &G, &ts);
+    wake_flag = 0;
+    pthread_mutex_unlock(&G);
+}
+
+static void engine_set_detected(int n)
+{
+    E.detected_leds = n;
+}
+
+static void daemon_set_config(const Json *raw)
+{
+    Json *nw = sanitize(raw, DEFAULTS, ""), *old;
+    char oldhost[300];
+    pthread_mutex_lock(&G);
+    snprintf(oldhost, sizeof(oldhost), "%s", gs(jget(CFG, "wled"), "host"));
+    if (save_config(nw) != 0) wlog("cannot save config");
+    old = CFG;
+    CFG = nw;
+    json_free(old);
+    if (strcmp(gs(jget(CFG, "wled"), "host"), oldhost) != 0) {
+        json_free(winfo);
+        winfo = NULL;
+        info_ok = 0;
+        last_info = 0.0;
+        engine_set_detected(0);
+    }
+    applied_power = applied_master = -1;
+    pthread_mutex_unlock(&G);
+    wake_up();
+}
+
+static void daemon_set_power(int on)
+{
+    char buf[40];
+    pthread_mutex_lock(&G);
+    manual_off = !on;
+    snprintf(buf, sizeof(buf), "{\"off\": %s}", manual_off ? "true" : "false");
+    mkdir_p(DATA, 0755);
+    if (write_file_atomic(STATE_PATH, buf, strlen(buf), 0644) != 0) wlog("cannot save power state");
+    pthread_mutex_unlock(&G);
+    wake_up();
+}
+
+static void daemon_set_brightness(double percent)
+{
+    Json *nw, *w;
+    percent = percent < 1.0 ? 1.0 : percent > 100.0 ? 100.0 : percent;
+    pthread_mutex_lock(&G);
+    nw = json_dup(CFG);
+    w = jget(nw, "wled");
+    {
+        long long v = (long long)rint(percent * 255 / 100);
+        jset(w, "master_brightness", jint(v < 1 ? 1 : v));
+    }
+    pthread_mutex_unlock(&G);
+    daemon_set_config(nw);
+    json_free(nw);
+}
+
+/* ----- chamber LED */
+
+static void cl_save(void)
+{
+    if (!cl_has_saved) {
+        unlink(CL_PATH);
+        return;
+    }
+    {
+        Json *j = jobj(), *a = jarr();
+        char *s;
+        int k;
+        jset(j, "active", jbool(1));
+        for (k = 0; k < 4; k++) jpush(a, jdbl(cl_saved[k]));
+        jset(j, "color", a);
+        s = json_dump(j, -1, 1, NULL);
+        mkdir_p(DATA, 0755);
+        write_file_atomic(CL_PATH, s, strlen(s), 0644);
+        free(s);
+        json_free(j);
+    }
+}
+
+static void cl_load(void)
+{
+    size_t n;
+    char *t = read_file(CL_PATH, &n, 65536);
+    if (t) {
+        char err[80];
+        Json *j = json_parse(t, n, err, sizeof(err));
+        const Json *c = j ? jget(j, "color") : NULL;
+        if (j && j->t == J_OBJ && jtruthy(jget(j, "active")) && c && c->t == J_ARR && c->len == 4) {
+            int k, ok = 1;
+            double v[4];
+            for (k = 0; k < 4; k++)
+                if (!jnum(c->items[k], &v[k])) ok = 0;
+            if (ok) {
+                memcpy(cl_saved, v, sizeof(v));
+                cl_has_saved = 1;
+                cl_active = 1;
+                wlog("restored saved chamber_led state");
+            }
+        }
+        json_free(j);
+        free(t);
+    }
+}
+
+static void update_chamber_led(const Status *st, double now)
+{
+    int moving, active;
+    if (!st->connected) return;
+    moving = st->live_velocity > 0.1;
+    if (st->has_pos) {
+        if (cl_has_prev) {
+            int k;
+            for (k = 0; k < 3; k++)
+                if (fabs(st->pos[k] - cl_prev[k]) > 0.05) moving = 1;
+        }
+        memcpy(cl_prev, st->pos, sizeof(cl_prev));
+        cl_has_prev = 1;
+    }
+    if (moving) cl_last_motion = now;
+    active = !strcmp(st->print_state, "printing") || !strcmp(st->print_state, "paused") ||
+             now - cl_last_motion < 1.5;
+    if (active && !cl_active) {
+        if (!st->has_led) return;
+        memcpy(cl_saved, st->led, sizeof(cl_saved));
+        cl_has_saved = 1;
+        cl_active = 1;
+        cl_save();
+        if (moon_run_script("SET_LED LED=chamber_led RED=0 GREEN=0 BLUE=0 WHITE=0")) {
+            wlog("chamber_led switched off");
+        } else {
+            cl_active = 0;
+            cl_has_saved = 0;
+            cl_save();
+        }
+    } else if (active && cl_active && st->has_led &&
+               (st->led[0] > 0.001 || st->led[1] > 0.001 || st->led[2] > 0.001 || st->led[3] > 0.001)) {
+        if (moon_run_script("SET_LED LED=chamber_led RED=0 GREEN=0 BLUE=0 WHITE=0"))
+            wlog("chamber_led switched off after daemon restart");
+    } else if (!active && cl_active && cl_has_saved) {
+        char sc[200];
+        snprintf(sc, sizeof(sc), "SET_LED LED=chamber_led RED=%.5f GREEN=%.5f BLUE=%.5f WHITE=%.5f", cl_saved[0],
+                 cl_saved[1], cl_saved[2], cl_saved[3]);
+        if (moon_run_script(sc)) {
+            cl_active = 0;
+            cl_has_saved = 0;
+            cl_save();
+            wlog("chamber_led restored");
+        }
+    }
+}
+
+/* ----- worker threads */
+
+static void *poll_loop(void *arg)
+{
+    (void)arg;
+    while (!stopping) {
+        Status st;
+        int ms;
+        moon_fetch(&st);
+        pthread_mutex_lock(&G);
+        moon_status = st;
+        pthread_mutex_unlock(&G);
+        update_chamber_led(&st, mono());
+        pthread_mutex_lock(&G);
+        engine_update_status(&st);
+        ms = poll_interval_ms();
+        pthread_mutex_unlock(&G);
+        sleep_s(ms / 1000.0);
+    }
+    return NULL;
+}
+
+static void *control_loop(void *arg)
+{
+    (void)arg;
+    while (!stopping) {
+        char host[300], err[200];
+        int enabled, master, power;
+        double now;
+        wake_wait(0.5);
+        pthread_mutex_lock(&G);
+        snprintf(host, sizeof(host), "%s", gs(jget(CFG, "wled"), "host"));
+        enabled = gb(CFG, "enabled");
+        master = (int)gn(jget(CFG, "wled"), "master_brightness");
+        pthread_mutex_unlock(&G);
+        if (!host[0] || !enabled) continue;
+        now = mono();
+        if (now - last_info >= INFO_EVERY) {
+            Json *inf;
+            last_info = now;
+            inf = link_fetch_info(&LINK, host, 3, err, sizeof(err));
+            pthread_mutex_lock(&G);
+            if (inf) {
+                const Json *leds = jget(inf, "leds");
+                const Json *cnt = leds && leds->t == J_OBJ ? jget(leds, "count") : NULL;
+                double c = 0;
+                json_free(winfo);
+                winfo = inf;
+                if (!info_ok) {
+                    char nm[120], cs[40];
+                    py_str(jget(inf, "name"), nm, sizeof(nm));
+                    if (!jget(inf, "name")) snprintf(nm, sizeof(nm), "None");
+                    if (cnt) py_str(cnt, cs, sizeof(cs)); else snprintf(cs, sizeof(cs), "None");
+                    wlog("WLED connected: %s (%s LEDs)", nm, cs);
+                    applied_power = applied_master = -1;
+                }
+                info_ok = 1;
+                if (jtruthy(cnt)) jnum(cnt, &c);
+                engine_set_detected((int)c);
+            } else {
+                if (info_ok) wlog("WLED unreachable: %s", err);
+                info_ok = 0;
+                last_info = now - INFO_EVERY + 2.0;
+            }
+            pthread_mutex_unlock(&G);
+        }
+        if (!info_ok) continue;
+        pthread_mutex_lock(&G);
+        power = desired_power;
+        pthread_mutex_unlock(&G);
+        if (power != applied_power || (power && master != applied_master)) {
+            char body[100];
+            if (power) snprintf(body, sizeof(body), "{\"on\": true, \"bri\": %d, \"lor\": 0, \"live\": false}", master);
+            else snprintf(body, sizeof(body), "{\"on\": false}");
+            if (link_post_state(&LINK, host, body, err, sizeof(err)) == 0) {
+                applied_power = power;
+                if (power) applied_master = master;
+            } else {
+                wlog("WLED state change failed: %s", err);
+                info_ok = 0;
+            }
+        }
+    }
+    return NULL;
+}
+
+static void *render_loop(void *arg)
+{
+    (void)arg;
+    while (!stopping) {
+        double started = mono();
+        char state[16];
+        int power, enabled, reverse, port, offset, fps;
+        char host[300];
+        Frame out = {NULL, 0};
+        pthread_mutex_lock(&G);
+        power = engine_render(state);
+        power = power && !manual_off;
+        if (power != desired_power) {
+            desired_power = power;
+            wake_flag = 1;
+            pthread_cond_signal(&wake_cv);
+        }
+        {
+            const Json *w = jget(CFG, "wled");
+            enabled = gb(CFG, "enabled");
+            snprintf(host, sizeof(host), "%s", gs(w, "host"));
+            reverse = gb(w, "reverse");
+            port = (int)gn(w, "udp_port");
+            offset = (int)gn(w, "offset");
+            fps = (int)gn(jget(CFG, "engine"), "fps");
+        }
+        if (enabled && host[0] && power) {
+            int i;
+            out = fdup(&E.out);
+            if (reverse)
+                for (i = 0; i < out.n; i++) out.p[i] = E.out.p[out.n - 1 - i];
+        }
+        pthread_mutex_unlock(&G);
+        if (out.p) {
+            unsigned char *payload = malloc((size_t)out.n * 3 + 1);
+            size_t len = to_bytes(&out, payload);
+            double now = mono();
+            if (!last_payload || len != last_len || memcmp(payload, last_payload, len) != 0 || now - last_send >= 0.5) {
+                link_send(&LINK, host, port, &out, offset);
+                free(last_payload);
+                last_payload = payload;
+                last_len = len;
+                last_send = now;
+            } else free(payload);
+            ffree(&out);
+        }
+        if (fps < 1) fps = 1;
+        sleep_s(1.0 / fps - (mono() - started));
+    }
+    return NULL;
+}
+
+static void release_strip(void)
+{
+    char host[300];
+    int port, offset, reverse;
+    Frame out = {NULL, 0};
+    pthread_mutex_lock(&G);
+    {
+        const Json *w = jget(CFG, "wled");
+        snprintf(host, sizeof(host), "%s", gs(w, "host"));
+        port = (int)gn(w, "udp_port");
+        offset = (int)gn(w, "offset");
+        reverse = gb(w, "reverse");
+    }
+    if (host[0] && E.has_out) {
+        int i;
+        out = fdup(&E.out);
+        if (reverse)
+            for (i = 0; i < out.n; i++) out.p[i] = E.out.p[out.n - 1 - i];
+    }
+    pthread_mutex_unlock(&G);
+    if (out.p) {
+        link_send(&LINK, host, port, &out, offset);
+        ffree(&out);
+    }
+}
+
+/* ------------------------------------------------------------ status / check */
+
+static Json *jpair(double a, double b)
+{
+    Json *l = jarr();
+    jpush(l, jdbl(a));
+    jpush(l, jdbl(b));
+    return l;
+}
+
+static Json *daemon_status(void)
+{
+    Json *r = jobj(), *pr, *mo, *wl;
+    const Status *s;
+    double ht = 0, hg = 0;
+    int k;
+    char *hex = NULL;
+    pthread_mutex_lock(&G);
+    s = &moon_status;
+    for (k = 0; k < s->next; k++)
+        if (k == 0 || s->ext[k].g > hg || (s->ext[k].g == hg && s->ext[k].t > ht)) {
+            ht = s->ext[k].t;
+            hg = s->ext[k].g;
+        }
+    if (E.has_out) {
+        unsigned char *b = malloc((size_t)E.out.n * 3 + 1);
+        size_t len = to_bytes(&E.out, b), q;
+        hex = malloc(len * 2 + 1);
+        for (q = 0; q < len; q++) sprintf(hex + q * 2, "%02x", b[q]);
+        hex[len * 2] = '\0';
+        free(b);
+    } else hex = xstrdup("");
+    jset(r, "version", jstr(VERSION));
+    jset(r, "enabled", jbool(gb(CFG, "enabled")));
+    jset(r, "state", jstr(E.state));
+    jset(r, "n", jint(engine_n()));
+    jset(r, "frame", jstr(hex));
+    free(hex);
+    jset(r, "testing", jbool(E.ov_on));
+    if (E.ov_on && E.ov.has_motion) jset(r, "test_motion", jstr(E.ov.motion));
+    else jset(r, "test_motion", jnull());
+    pr = jobj();
+    jset(pr, "connected", jbool(s->connected));
+    jset(pr, "klippy", jstr(s->klippy));
+    jset(pr, "print_state", jstr(s->print_state));
+    jset(pr, "progress", jdbl(nearbyint(s->progress * 1000.0) / 1000.0));
+    jset(pr, "hotend", jpair(ht, hg));
+    jset(pr, "bed", jpair(s->bed_t, s->bed_g));
+    jset(pr, "active_extruder", jstr(s->active_extruder));
+    jset(r, "printer", pr);
+    mo = jobj();
+    jset(mo, "url", jstr(MOON.url));
+    jset(mo, "connected", jbool(s->connected));
+    jset(r, "moonraker", mo);
+    wl = jobj();
+    jset(wl, "host", jstr(gs(jget(CFG, "wled"), "host")));
+    jset(wl, "ip", jstr(LINK.has_ip ? LINK.ip : ""));
+    jset(wl, "ok", jbool(info_ok));
+    {
+        const Json *nm = winfo ? jget(winfo, "name") : NULL, *vr = winfo ? jget(winfo, "ver") : NULL;
+        const Json *leds = winfo ? jget(winfo, "leds") : NULL, *cnt = leds && leds->t == J_OBJ ? jget(leds, "count") : NULL;
+        jset(wl, "name", nm ? json_dup(nm) : jstr(""));
+        jset(wl, "version", vr ? json_dup(vr) : jstr(""));
+        jset(wl, "count", cnt ? json_dup(cnt) : jint(0));
+    }
+    jset(wl, "power", applied_power < 0 ? jnull() : jbool(applied_power));
+    jset(wl, "manual_off", jbool(manual_off));
+    jset(wl, "brightness", jint((long long)nearbyint(gn(jget(CFG, "wled"), "master_brightness") * 100 / 255)));
+    jset(r, "wled", wl);
+    pthread_mutex_unlock(&G);
+    return r;
+}
+
+static Json *check_wled(const char *host)
+{
+    Json *r = jobj();
+    Link probe;
+    char ip[64], err[200];
+    int v6 = 0;
+    if (!is_host(host)) {
+        jset(r, "ok", jbool(0));
+        jset(r, "error", jstr("invalid host"));
+        return r;
+    }
+    link_init(&probe);
+    if (link_ip(&probe, host, ip, sizeof(ip), &v6) != 0) {
+        char m[300];
+        snprintf(m, sizeof(m), "cannot resolve %s", host);
+        jset(r, "ok", jbool(0));
+        jset(r, "error", jstr(m));
+    } else if (!is_lan(ip, v6)) {
+        jset(r, "ok", jbool(0));
+        jset(r, "error", jstr("not a local network address"));
+    } else {
+        Json *inf = link_fetch_info(&probe, host, 4, err, sizeof(err));
+        if (!inf) {
+            jset(r, "ok", jbool(0));
+            jset(r, "error", jstr(err));
+            jset(r, "ip", jstr(ip));
+        } else {
+            const Json *nm = jget(inf, "name"), *vr = jget(inf, "ver"), *leds = jget(inf, "leds");
+            const Json *cnt = leds && leds->t == J_OBJ ? jget(leds, "count") : NULL;
+            jset(r, "ok", jbool(1));
+            jset(r, "ip", jstr(ip));
+            jset(r, "name", nm ? json_dup(nm) : jstr(""));
+            jset(r, "version", vr ? json_dup(vr) : jstr(""));
+            jset(r, "count", cnt ? json_dup(cnt) : jint(0));
+            json_free(inf);
+        }
+    }
+    close(probe.sock);
+    return r;
+}
+
+/* ------------------------------------------------------------ web server */
+
+typedef struct {
+    int fd;
+    char method[16], path[2048];
+    long clen;
+    char *body;
+    size_t blen;
+} Req;
+
+static int write_all(int fd, const char *p, size_t n)
+{
+    while (n) {
+        ssize_t w = send(fd, p, n, MSG_NOSIGNAL);
+        if (w < 0) { if (errno == EINTR) continue; return -1; }
+        p += w;
+        n -= (size_t)w;
+    }
+    return 0;
+}
+
+static const char *reason(int c)
+{
+    switch (c) {
+    case 200: return "OK";
+    case 400: return "Bad Request";
+    case 404: return "Not Found";
+    default: return "Error";
+    }
+}
+
+static void send_raw(Req *rq, int code, const char *ctype, const char *body, size_t len)
+{
+    char head[300];
+    int n = snprintf(head, sizeof(head),
+                     "HTTP/1.0 %d %s\r\nContent-Type: %s\r\nContent-Length: %zu\r\nCache-Control: no-store\r\n\r\n", code,
+                     reason(code), ctype, len);
+    if (write_all(rq->fd, head, (size_t)n) == 0 && len) write_all(rq->fd, body, len);
+}
+
+static void send_json(Req *rq, int code, Json *j)
+{
+    char *b = json_dump(j, -1, 1, NULL);
+    send_raw(rq, code, "application/json", b, strlen(b));
+    free(b);
+    json_free(j);
+}
+
+static void send_err(Req *rq, int code, const char *msg)
+{
+    Json *j = jobj();
+    jset(j, "error", jstr(msg));
+    send_json(rq, code, j);
+}
+
+static int hdr(const char *line, const char *name, char *out, size_t sz)
+{
+    size_t n = strlen(name);
+    if (strncasecmp(line, name, n) != 0 || line[n] != ':') return 0;
+    snprintf(out, sz, "%s", line + n + 1);
+    str_trim(out);
+    return 1;
+}
+
+static int read_request(Req *rq)
+{
+    char *buf = malloc(16385), *end = NULL, *line, *save = NULL;
+    size_t have = 0, hdr_len, extra;
+    struct timeval tv = {10, 0};
+    int first = 1;
+    setsockopt(rq->fd, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv));
+    setsockopt(rq->fd, SOL_SOCKET, SO_SNDTIMEO, &tv, sizeof(tv));
+    if (!buf) return -1;
+    while (have < 16384) {
+        ssize_t r = recv(rq->fd, buf + have, 16384 - have, 0);
+        if (r <= 0) { free(buf); return -1; }
+        have += (size_t)r;
+        buf[have] = '\0';
+        if ((end = strstr(buf, "\r\n\r\n"))) break;
+    }
+    if (!end) { free(buf); return -1; }
+    *end = '\0';
+    hdr_len = (size_t)(end - buf) + 4;
+    extra = have - hdr_len;
+    for (line = strtok_r(buf, "\r\n", &save); line; line = strtok_r(NULL, "\r\n", &save)) {
+        char tmp[64];
+        if (first) {
+            char *s1 = strchr(line, ' '), *s2, *q;
+            first = 0;
+            if (!s1) { free(buf); return -1; }
+            *s1++ = '\0';
+            s2 = strchr(s1, ' ');
+            if (!s2) { free(buf); return -1; }
+            *s2 = '\0';
+            snprintf(rq->method, sizeof(rq->method), "%s", line);
+            snprintf(rq->path, sizeof(rq->path), "%s", s1);
+            q = strchr(rq->path, '?');
+            if (q) *q = '\0';
+            continue;
+        }
+        if (hdr(line, "Content-Length", tmp, sizeof(tmp))) rq->clen = atol(tmp);
+    }
+    if (rq->clen > MAX_BODY || rq->clen < 0) {
+        rq->clen = -1;
+    } else if (rq->clen > 0) {
+        size_t need = (size_t)rq->clen;
+        rq->body = malloc(need + 1);
+        if (!rq->body) { free(buf); return -1; }
+        if (extra > need) extra = need;
+        memcpy(rq->body, buf + hdr_len, extra);
+        rq->blen = extra;
+        while (rq->blen < need) {
+            ssize_t r = recv(rq->fd, rq->body + rq->blen, need - rq->blen, 0);
+            if (r <= 0) break;
+            rq->blen += (size_t)r;
+        }
+        rq->body[rq->blen] = '\0';
+    }
+    free(buf);
+    return 0;
+}
+
+static const char *mime_of(const char *p)
+{
+    const char *e = strrchr(p, '.');
+    if (!e) return "application/octet-stream";
+    if (!strcmp(e, ".html") || !strcmp(e, ".htm")) return "text/html";
+    if (!strcmp(e, ".js")) return "text/javascript";
+    if (!strcmp(e, ".css")) return "text/css";
+    if (!strcmp(e, ".json")) return "application/json";
+    if (!strcmp(e, ".png")) return "image/png";
+    if (!strcmp(e, ".svg")) return "image/svg+xml";
+    if (!strcmp(e, ".ico")) return "image/vnd.microsoft.icon";
+    if (!strcmp(e, ".txt")) return "text/plain";
+    return "application/octet-stream";
+}
+
+static void handle_get(Req *rq)
+{
+    const char *path = rq->path;
+    if (!strcmp(path, "/api/status")) { send_json(rq, 200, daemon_status()); return; }
+    if (!strcmp(path, "/api/config")) {
+        Json *r = jobj(), *ts = jarr();
+        size_t k;
+        pthread_mutex_lock(&G);
+        jset(r, "config", json_dup(CFG));
+        pthread_mutex_unlock(&G);
+        jset(r, "defaults", json_dup(DEFAULTS));
+        for (k = 0; k < sizeof(TEST_STATES) / sizeof(TEST_STATES[0]); k++) jpush(ts, jstr(TEST_STATES[k]));
+        jset(r, "test_states", ts);
+        send_json(rq, 200, r);
+        return;
+    }
+    if (!strcmp(path, "/") || !strcmp(path, "/index.html")) path = "/index.html";
+    {
+        char target[800];
+        size_t n;
+        char *data;
+        if (strstr(path, "..") || strstr(path, "//") || strlen(path) > 200) { send_err(rq, 404, "not found"); return; }
+        snprintf(target, sizeof(target), "%s%s", WEB_DIR, path);
+        data = read_file(target, &n, 8 * 1024 * 1024);
+        if (!data) { send_err(rq, 404, "not found"); return; }
+        send_raw(rq, 200, mime_of(target), data, n);
+        free(data);
+    }
+}
+
+static int is_test_state(const char *s)
+{
+    size_t k;
+    for (k = 0; k < sizeof(TEST_STATES) / sizeof(TEST_STATES[0]); k++)
+        if (!strcmp(TEST_STATES[k], s)) return 1;
+    return 0;
+}
+
+static int valid_motion(const Json *m)
+{
+    return !m || m->t == J_NULL ||
+           (m->t == J_STR && (!strcmp(m->s, "x") || !strcmp(m->s, "y") || !strcmp(m->s, "diagonal")));
+}
+
+static void handle_post(Req *rq)
+{
+    Json *data;
+    char err[300], msg[300];
+    const char *path = rq->path;
+    if (rq->clen < 0) { send_err(rq, 400, "body too large"); return; }
+    if (rq->clen == 0 || !rq->body || !rq->blen) data = jobj();
+    else {
+        data = json_parse(rq->body, rq->blen, err, sizeof(err));
+        if (!data) { send_err(rq, 400, err[0] ? err : "invalid JSON"); return; }
+    }
+    if (data->t != J_OBJ) { json_free(data); send_err(rq, 400, "object expected"); return; }
+
+    if (!strcmp(path, "/api/config")) {
+        Json *r = jobj();
+        daemon_set_config(data);
+        pthread_mutex_lock(&G);
+        jset(r, "config", json_dup(CFG));
+        pthread_mutex_unlock(&G);
+        send_json(rq, 200, r);
+    } else if (!strcmp(path, "/api/wled/check")) {
+        char host[300];
+        py_str(jget(data, "host"), host, sizeof(host));
+        str_trim(host);
+        send_json(rq, 200, check_wled(host));
+    } else if (!strcmp(path, "/api/test")) {
+        const Json *pj = jget(data, "progress"), *mj = jget(data, "motion"), *sj = jget(data, "seconds");
+        double progress = 0, seconds = 20;
+        int has_p = 0;
+        char state[64];
+        if (pj && pj->t != J_NULL) {
+            if (py_float(pj, &progress, msg, sizeof(msg)) != 0) goto bad;
+            progress = clamp01(progress);
+            has_p = 1;
+        }
+        if (!valid_motion(mj)) { snprintf(msg, sizeof(msg), "unknown carriage test motion"); goto bad; }
+        py_str(jget(data, "state"), state, sizeof(state));
+        if (sj) {
+            if (py_float(sj, &seconds, msg, sizeof(msg)) != 0) goto bad;
+        }
+        seconds = seconds < 1.0 ? 1.0 : seconds > 120.0 ? 120.0 : seconds;
+        if (!is_test_state(state)) { snprintf(msg, sizeof(msg), "unknown state"); goto bad; }
+        pthread_mutex_lock(&G);
+        E.ov_on = 1;
+        memset(&E.ov, 0, sizeof(E.ov));
+        snprintf(E.ov.state, sizeof(E.ov.state), "%s", state);
+        E.ov.has_p = has_p;
+        E.ov.p = progress;
+        if (mj && mj->t == J_STR) {
+            E.ov.has_motion = 1;
+            snprintf(E.ov.motion, sizeof(E.ov.motion), "%s", mj->s);
+        }
+        E.ov.start = mono();
+        E.ov.until = E.ov.start + seconds;
+        pthread_mutex_unlock(&G);
+        {
+            Json *r = jobj();
+            jset(r, "ok", jbool(1));
+            send_json(rq, 200, r);
+        }
+    } else if (!strcmp(path, "/api/power")) {
+        const Json *on = jget(data, "on");
+        int want;
+        Json *r = jobj();
+        if (!on || on->t == J_NULL || (on->t == J_STR && !strcmp(on->s, "toggle"))) want = manual_off;
+        else if (on->t == J_BOOL) want = on->b;
+        else if (on->t == J_INT) want = on->i == 1;
+        else if (on->t == J_DBL) want = on->d == 1.0;
+        else if (on->t == J_STR) want = !strcmp(on->s, "1") || !strcmp(on->s, "true") || !strcmp(on->s, "on");
+        else want = 0;
+        daemon_set_power(want);
+        jset(r, "ok", jbool(1));
+        jset(r, "on", jbool(!manual_off));
+        send_json(rq, 200, r);
+    } else if (!strcmp(path, "/api/brightness")) {
+        double v;
+        Json *r = jobj();
+        if (py_float(jget(data, "value"), &v, msg, sizeof(msg)) != 0) { json_free(r); goto bad; }
+        daemon_set_brightness(v);
+        jset(r, "ok", jbool(1));
+        send_json(rq, 200, r);
+    } else if (!strcmp(path, "/api/test/stop")) {
+        Json *r = jobj();
+        pthread_mutex_lock(&G);
+        E.ov_on = 0;
+        pthread_mutex_unlock(&G);
+        jset(r, "ok", jbool(1));
+        send_json(rq, 200, r);
+    } else {
+        send_err(rq, 404, "not found");
+    }
+    json_free(data);
+    return;
+bad:
+    json_free(data);
+    send_err(rq, 400, msg);
+}
+
+static void *conn_thread(void *arg)
+{
+    Req rq;
+    memset(&rq, 0, sizeof(rq));
+    rq.fd = (int)(intptr_t)arg;
+    if (read_request(&rq) == 0) {
+        if (!strcmp(rq.method, "GET")) handle_get(&rq);
+        else if (!strcmp(rq.method, "POST")) handle_post(&rq);
+        else send_err(&rq, 400, "Unsupported method");
+    }
+    free(rq.body);
+    shutdown(rq.fd, SHUT_RDWR);
+    close(rq.fd);
+    return NULL;
+}
+
+static void on_term(int sig)
+{
+    (void)sig;
+    stopping = 1;
+}
+
+static void spawn(void *(*fn)(void *), void *arg, size_t stack)
+{
+    pthread_t t;
+    pthread_attr_t at;
+    pthread_attr_init(&at);
+    pthread_attr_setdetachstate(&at, PTHREAD_CREATE_DETACHED);
+    pthread_attr_setstacksize(&at, stack);
+    if (pthread_create(&t, &at, fn, arg) != 0) wlog("pthread_create failed: %s", strerror(errno));
+    pthread_attr_destroy(&at);
+}
+
+int main(int argc, char **argv)
+{
+    char exe[512], oc[400];
+    const char *data_dir = "/usr/data/opencreator/oc_wled_data", *bind_ip = "0.0.0.0";
+    int port = 8790, k, ls, one = 1;
+    struct sockaddr_in sa;
+    pthread_mutexattr_t ma;
+    pthread_condattr_t ca;
+    struct sigaction act;
+
+    for (k = 1; k < argc; k++) {
+        if (!strcmp(argv[k], "--data-dir") && k + 1 < argc) data_dir = argv[++k];
+        else if (!strcmp(argv[k], "--port") && k + 1 < argc) port = atoi(argv[++k]);
+        else if (!strcmp(argv[k], "--bind") && k + 1 < argc) bind_ip = argv[++k];
+    }
+    pthread_mutexattr_init(&ma);
+    pthread_mutexattr_settype(&ma, PTHREAD_MUTEX_RECURSIVE);
+    pthread_mutex_init(&G, &ma);
+    pthread_condattr_init(&ca);
+    pthread_condattr_setclock(&ca, CLOCK_MONOTONIC);
+    pthread_cond_init(&wake_cv, &ca);
+
+    snprintf(DATA, sizeof(DATA), "%s", data_dir);
+    snprintf(CFG_PATH, sizeof(CFG_PATH), "%s/config.json", DATA);
+    snprintf(STATE_PATH, sizeof(STATE_PATH), "%s/state.json", DATA);
+    snprintf(CL_PATH, sizeof(CL_PATH), "%s/chamber_led_state.json", DATA);
+    {
+        const char *d = getenv("OC_PLUGIN_ROOT");
+        if (d && *d) snprintf(exe, sizeof(exe), "%s", d);
+        else {
+            ssize_t n = readlink("/proc/self/exe", exe, sizeof(exe) - 1);
+            char *s;
+            if (n <= 0) return 1;
+            exe[n] = '\0';
+            if ((s = strrchr(exe, '/'))) *s = '\0';
+            if ((s = strrchr(exe, '/'))) *s = '\0';
+        }
+        snprintf(WEB_DIR, sizeof(WEB_DIR), "%s/web", exe);
+    }
+    snprintf(oc, sizeof(oc), "%s", envd("OC_ROOT", "/usr/data/opencreator"));
+    {
+        char tmp[700];
+        snprintf(tmp, sizeof(tmp), "%s/api-server.json", oc);
+        snprintf(API_CONFIG, sizeof(API_CONFIG), "%s", envd("OC_API_CONFIG", tmp));
+        snprintf(tmp, sizeof(tmp), "%s/tunneled/tunneled.sh", oc);
+        snprintf(TUNNEL_MARKER, sizeof(TUNNEL_MARKER), "%s", envd("OC_TUNNELED_SCRIPT", tmp));
+    }
+
+    DEFAULTS = json_parse(DEFAULTS_JSON, sizeof(DEFAULTS_JSON) - 1, NULL, 0);
+    if (!DEFAULTS) return 1;
+    {
+        size_t n;
+        char *t = read_file(STATE_PATH, &n, 4096);
+        if (t) {
+            char err[40];
+            Json *j = json_parse(t, n, err, sizeof(err));
+            manual_off = j && j->t == J_OBJ && jtruthy(jget(j, "off"));
+            json_free(j);
+            free(t);
+        }
+    }
+    CFG = load_config();
+    status_init(&E.status);
+    status_init(&moon_status);
+    snprintf(E.state, sizeof(E.state), "idle");
+    resolver_init(&MOON.res, 30.0);
+    link_init(&LINK);
+    cl_load();
+
+    memset(&act, 0, sizeof(act));
+    act.sa_handler = on_term;
+    sigaction(SIGTERM, &act, NULL);
+    sigaction(SIGINT, &act, NULL);
+
+    spawn(poll_loop, NULL, 192 * 1024);
+    spawn(control_loop, NULL, 128 * 1024);
+    spawn(render_loop, NULL, 192 * 1024);
+
+    ls = socket(AF_INET, SOCK_STREAM, 0);
+    setsockopt(ls, SOL_SOCKET, SO_REUSEADDR, &one, sizeof(one));
+    memset(&sa, 0, sizeof(sa));
+    sa.sin_family = AF_INET;
+    sa.sin_port = htons((uint16_t)port);
+    inet_pton(AF_INET, bind_ip, &sa.sin_addr);
+    if (bind(ls, (struct sockaddr *)&sa, sizeof(sa)) != 0 || listen(ls, 16) != 0) {
+        wlog("cannot listen on port %d: %s", port, strerror(errno));
+        return 1;
+    }
+    wlog("Web page on port %d", port);
+    while (!stopping) {
+        struct pollfd pf = {ls, POLLIN, 0};
+        int r = poll(&pf, 1, 500);
+        if (r > 0 && (pf.revents & POLLIN)) {
+            int c = accept(ls, NULL, NULL);
+            if (c >= 0) spawn(conn_thread, (void *)(intptr_t)c, 128 * 1024);
+        }
+    }
+    release_strip();
+    wlog("Stopped");
+    _exit(0);
+}

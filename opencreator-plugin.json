@@ -1,8 +1,8 @@
 {
   "id": "oc-wled",
   "name": "OpenCreator WLED",
-  "version": "0.3.0",
-  "description": "Native C service for WLED printer-state effects, heating gradients, carriage tracking, virtual X1/Y/X2 segments, Moonraker integration and the settings page on port 8790. Works in SoC and Tunneled modes.",
+  "version": "0.4.0",
+  "description": "Drives a WLED strip from the printer state: white-to-red heating gradient, a glow that follows the carriage while printing, pause, complete and cooldown effects. Any LED count, settings web page on port 8790. Works in SoC and Tunneled modes.",
   "startup": [
     {
       "name": "oc-wled",

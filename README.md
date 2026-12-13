@@ -1,11 +1,9 @@
 # OpenCreator WLED
 
-**Native C runtime for Creator 5.** The settings UI and plugin integrations are
-preserved. The daemon is `bin/oc-wled-native`; see [NATIVE_PORT.md](NATIVE_PORT.md)
-for the MIPS build and test instructions. The Python application files remain
-in the repository as a reference, not as the runtime service.
-
-# OpenCreator WLED
+> **Native build (0.4.0)**: the resident daemon is now C (`src/`), about 2 MB of RAM instead of a Python process.
+> Build it on the PC with the Ingenic toolchain, the binary lands in `scripts/oc-wled`:
+> `make CROSS_COMPILE=/path/to/mips-xburst2-linux-gnu-`
+> Python is only used at install time (Mainsail menu and macros). `app/*.py` is the reference implementation (used by `tests/`).
 
 Controls a WiFi WLED LED strip (any LED count, automatically detected) using live printer data from Moonraker.
 
