@@ -1,5 +1,12 @@
 # OpenCreator WLED
 
+**Native C runtime for Creator 5.** The settings UI and plugin integrations are
+preserved. The daemon is `bin/oc-wled-native`; see [NATIVE_PORT.md](NATIVE_PORT.md)
+for the MIPS build and test instructions. The Python application files remain
+in the repository as a reference, not as the runtime service.
+
+# OpenCreator WLED
+
 Controls a WiFi WLED LED strip (any LED count, automatically detected) using live printer data from Moonraker.
 
 ## Effects

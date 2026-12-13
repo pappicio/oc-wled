@@ -1,11 +1,13 @@
 #!/bin/sh
 set -eu
 
-PLUGIN_DIR="$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)"
-PYTHON="/usr/data/python-hf/bin/python3"
+PLUGIN_DIR="${OC_PLUGIN_DIR:-$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)}"
 DATA_DIR="/usr/data/opencreator/oc_wled_data"
+BIN="$PLUGIN_DIR/bin/oc-wled-native"
 
-[ -x "$PYTHON" ] || { echo "[OpenCreator WLED] Python not found: $PYTHON" >&2; exit 1; }
+[ -x "$BIN" ] || {
+    echo "[OpenCreator WLED] Native binary missing: $BIN" >&2
+    exit 1
+}
 mkdir -p "$DATA_DIR"
-
-exec "$PYTHON" "$PLUGIN_DIR/app/wled_daemon.py" --data-dir "$DATA_DIR" --port 8790
+exec "$BIN" --data-dir "$DATA_DIR" --web-dir "$PLUGIN_DIR/web" --port 8790
