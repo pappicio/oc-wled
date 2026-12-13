@@ -71,7 +71,8 @@ with tempfile.TemporaryDirectory() as data:
    time.sleep(.1)
   assert s['printer']['connected'] and s['printer']['print_state']=='printing'
   assert s['wled']['ok'] and s['wled']['count']==65
-  assert GCODE and 'RED%3D0' in GCODE[0], (GCODE, s, list(Path(data).iterdir()))
+  assert GCODE and 'WHITE%3D0' in GCODE[0], (GCODE, s, list(Path(data).iterdir()))
+  assert any('RED%3D0' in x for x in GCODE), GCODE
   assert Path(data,'chamber_led_state.json').exists()
   STATUS['print_stats']['state']='standby'
   deadline=time.time()+5

@@ -24,7 +24,9 @@ typedef struct {
     Segment x1,y,x2;
 } StateConfig;
 typedef struct {
-    bool enabled,reverse; char language[8],moonraker_url[256],wled_host[256]; int udp_port,led_count,offset,master_brightness,idle_power_off_min;
+    bool enabled,reverse,chamber_led_startup_off;
+    char chamber_led_name[64],language[8],moonraker_url[256],wled_host[256];
+    int udp_port,led_count,offset,master_brightness,idle_power_off_min;
     int fps,poll_ms,poll_fast_ms,poll_carriage_ms; StateConfig idle,heating,ready,printing,paused,complete,cancelled,cooldown,error;
 } WledConfig;
 typedef struct { RGB *pixels; size_t count; } Frame;

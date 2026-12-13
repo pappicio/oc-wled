@@ -28,7 +28,7 @@
 typedef struct {
  pthread_mutex_t lock; volatile sig_atomic_t stop; WledConfig cfg; WledEngine engine; MoonClient moon;
  char data_dir[512],web_dir[512],cfg_path[640],state_path[640],raw_cfg[MAX_BODY+1],defaults[MAX_BODY+1];
- bool manual_off,info_ok,desired_power,sent_ok; int applied_power,applied_master; WledInfo info; char wled_ip[64]; PrinterStatus latest_status;
+ bool manual_off,info_ok,desired_power,sent_ok; bool chamber_led_startup_attempted; int applied_power,applied_master; WledInfo info; char wled_ip[64]; PrinterStatus latest_status;
  double last_info,last_send,chamber_led_last_motion; bool chamber_led_active,chamber_led_has_saved,chamber_led_has_prev; double chamber_led_saved[4],chamber_led_prev_pos[3]; char moon_url[320]; uint8_t *last_payload; size_t last_payload_len; int listener,wled_http_port;
 } Daemon;
 static Daemon D;
@@ -41,14 +41,59 @@ static void json_escape(const char*s,char*out,size_t cap){size_t n=0;if(!cap)ret
 static int load_config(void){char p[640];snprintf(p,sizeof p,"%s/config.json",D.data_dir);int n=read_text(p,D.raw_cfg,sizeof D.raw_cfg);if(n<0){if(!D.defaults[0])return -1;strcpy(D.raw_cfg,D.defaults);n=(int)strlen(D.raw_cfg);if(write_atomic(p,D.raw_cfg,(size_t)n))return -1;}wled_config_defaults(&D.cfg);if(wled_config_parse(D.raw_cfg,&D.cfg)){strcpy(D.raw_cfg,D.defaults);wled_config_defaults(&D.cfg);if(wled_config_parse(D.raw_cfg,&D.cfg))return -1;}char normalized[MAX_BODY+1];int z=wled_config_serialize(&D.cfg,normalized,sizeof normalized);if(z<0)return -1;if(strcmp(D.raw_cfg,normalized)){strcpy(D.raw_cfg,normalized);if(write_atomic(p,D.raw_cfg,(size_t)z))return -1;}return 0;}
 static void load_chamber_state(void){char p[700],b[512];snprintf(p,sizeof p,"%s/chamber_led_state.json",D.data_dir);if(read_text(p,b,sizeof b)>0){JDoc d;if(j_parse(&d,b)>=0){int a=j_get(&d,0,"color");if(j_bool(&d,j_get(&d,0,"active"),0)&&a>=0&&d.tokens[a].type==J_ARRAY&&d.tokens[a].size==4){for(int i=0;i<4;i++)D.chamber_led_saved[i]=j_number(&d,j_at(&d,a,i),0);D.chamber_led_active=true;D.chamber_led_has_saved=true;logmsg("restored saved chamber_led state");}j_free(&d);}}}
 static int save_chamber_state(void){char p[700],b[512];snprintf(p,sizeof p,"%s/chamber_led_state.json",D.data_dir);if(!D.chamber_led_has_saved)return unlink(p)==0||errno==ENOENT?0:-1;snprintf(b,sizeof b,"{\"active\":true,\"color\":[%.6f,%.6f,%.6f,%.6f]}\n",D.chamber_led_saved[0],D.chamber_led_saved[1],D.chamber_led_saved[2],D.chamber_led_saved[3]);if(write_atomic(p,b,strlen(b))){logmsg("cannot save chamber_led state");return -1;}return 0;}
-static void update_chamber_led(const PrinterStatus*s,const WledConfig*c,double now){if(!s->connected)return;bool moving=s->live_velocity>.1;if(s->has_pos){if(D.chamber_led_has_prev){for(int i=0;i<3;i++)if(fabs(s->pos[i]-D.chamber_led_prev_pos[i])>.05)moving=true;}memcpy(D.chamber_led_prev_pos,s->pos,sizeof D.chamber_led_prev_pos);D.chamber_led_has_prev=true;}if(moving)D.chamber_led_last_motion=now;bool active=!strcmp(s->print_state,"printing")||!strcmp(s->print_state,"paused")||now-D.chamber_led_last_motion<1.5;if(active&&!D.chamber_led_active){if(!s->has_chamber_led)return;memcpy(D.chamber_led_saved,s->chamber_led,sizeof D.chamber_led_saved);D.chamber_led_has_saved=true;D.chamber_led_active=true;if(save_chamber_state()){D.chamber_led_active=false;D.chamber_led_has_saved=false;return;}if(moon_run_script(&D.moon,c,"SET_LED LED=chamber_led RED=0 GREEN=0 BLUE=0 WHITE=0")==0)logmsg("chamber_led switched off");else{D.chamber_led_active=false;D.chamber_led_has_saved=false;save_chamber_state();}}else if(active&&D.chamber_led_active&&s->has_chamber_led&&(s->chamber_led[0]>.001||s->chamber_led[1]>.001||s->chamber_led[2]>.001||s->chamber_led[3]>.001)){if(moon_run_script(&D.moon,c,"SET_LED LED=chamber_led RED=0 GREEN=0 BLUE=0 WHITE=0")==0)logmsg("chamber_led switched off after daemon restart");}else if(!active&&D.chamber_led_active&&D.chamber_led_has_saved){char script[256];snprintf(script,sizeof script,"SET_LED LED=chamber_led RED=%.5f GREEN=%.5f BLUE=%.5f WHITE=%.5f",D.chamber_led_saved[0],D.chamber_led_saved[1],D.chamber_led_saved[2],D.chamber_led_saved[3]);if(moon_run_script(&D.moon,c,script)==0){D.chamber_led_active=false;D.chamber_led_has_saved=false;save_chamber_state();logmsg("chamber_led restored");}}}
+static void update_chamber_led(const PrinterStatus*s,const WledConfig*c,double now){
+ if(!s->connected)return;
+ bool moving=s->live_velocity>.1;
+ if(s->has_pos){
+  if(D.chamber_led_has_prev){
+   for(int i=0;i<3;i++)if(fabs(s->pos[i]-D.chamber_led_prev_pos[i])>.05)moving=true;
+  }
+  memcpy(D.chamber_led_prev_pos,s->pos,sizeof D.chamber_led_prev_pos);
+  D.chamber_led_has_prev=true;
+ }
+ if(moving)D.chamber_led_last_motion=now;
+ bool active=!strcmp(s->print_state,"printing")||!strcmp(s->print_state,"paused")||now-D.chamber_led_last_motion<1.5;
+ char off_script[160];
+ snprintf(off_script,sizeof off_script,"SET_LED LED=%s RED=0 GREEN=0 BLUE=0 WHITE=0",c->chamber_led_name);
+ if(active&&!D.chamber_led_active){
+  if(!s->has_chamber_led)return;
+  memcpy(D.chamber_led_saved,s->chamber_led,sizeof D.chamber_led_saved);
+  D.chamber_led_has_saved=true;D.chamber_led_active=true;
+  if(save_chamber_state()){D.chamber_led_active=false;D.chamber_led_has_saved=false;return;}
+  if(moon_run_script(&D.moon,c,off_script)==0)logmsg("%s switched off",c->chamber_led_name);
+  else{D.chamber_led_active=false;D.chamber_led_has_saved=false;save_chamber_state();}
+ }else if(active&&D.chamber_led_active&&s->has_chamber_led&&
+          (s->chamber_led[0]>.001||s->chamber_led[1]>.001||s->chamber_led[2]>.001||s->chamber_led[3]>.001)){
+  if(moon_run_script(&D.moon,c,off_script)==0)logmsg("%s switched off after daemon restart",c->chamber_led_name);
+ }else if(!active&&D.chamber_led_active&&D.chamber_led_has_saved){
+  char script[256];
+  snprintf(script,sizeof script,"SET_LED LED=%s RED=%.5f GREEN=%.5f BLUE=%.5f WHITE=%.5f",
+           c->chamber_led_name,D.chamber_led_saved[0],D.chamber_led_saved[1],D.chamber_led_saved[2],D.chamber_led_saved[3]);
+  if(moon_run_script(&D.moon,c,script)==0){
+   D.chamber_led_active=false;D.chamber_led_has_saved=false;save_chamber_state();
+   logmsg("%s restored",c->chamber_led_name);
+  }
+ }
+}
 static void load_power(void){char b[256];D.manual_off=false;if(read_text(D.state_path,b,sizeof b)>0){JDoc d;if(j_parse(&d,b)>=0){D.manual_off=j_bool(&d,j_get(&d,0,"off"),0);j_free(&d);}}}
 static int set_config(const char*raw,size_t n){if(n>MAX_BODY)return -1;char tmp[MAX_BODY+1],normalized[MAX_BODY+1];memcpy(tmp,raw,n);tmp[n]=0;WledConfig next;wled_config_defaults(&next);if(wled_config_parse(tmp,&next))return -1;int z=wled_config_serialize(&next,normalized,sizeof normalized);if(z<0)return -1;pthread_mutex_lock(&D.lock);char oldhost[256];snprintf(oldhost,sizeof oldhost,"%s",D.cfg.wled_host);if(write_atomic(D.cfg_path,normalized,(size_t)z)){pthread_mutex_unlock(&D.lock);return -1;}D.cfg=next;D.engine.cfg=next;memcpy(D.raw_cfg,normalized,(size_t)z+1);if(strcmp(oldhost,next.wled_host)){D.info_ok=false;D.last_info=0;D.engine.detected_leds=0;D.wled_ip[0]=0;}D.applied_power=-1;D.applied_master=-1;pthread_mutex_unlock(&D.lock);return 0;}
 static int save_power_locked(void){char b[64];snprintf(b,sizeof b,"{\"off\":%s}\n",D.manual_off?"true":"false");return write_atomic(D.state_path,b,strlen(b));}
 static int set_power(bool on){pthread_mutex_lock(&D.lock);D.manual_off=!on;int rc=save_power_locked();pthread_mutex_unlock(&D.lock);return rc;}
 static bool toggle_power(void){pthread_mutex_lock(&D.lock);D.manual_off=!D.manual_off;bool on=!D.manual_off;save_power_locked();pthread_mutex_unlock(&D.lock);return on;}
 static int update_brightness(int value){if(value<1)value=1;if(value>100)value=100;char raw[MAX_BODY+1],normalized[MAX_BODY+1];pthread_mutex_lock(&D.lock);strcpy(raw,D.raw_cfg);pthread_mutex_unlock(&D.lock);WledConfig next;wled_config_defaults(&next);if(wled_config_parse(raw,&next))return -1;next.master_brightness=(int)lrint(value*255.0/100);int n=wled_config_serialize(&next,normalized,sizeof normalized);if(n<0)return -1;return set_config(normalized,(size_t)n);}
-static void *poll_loop(void*unused){(void)unused;while(!D.stop){pthread_mutex_lock(&D.lock);WledConfig c=D.cfg;pthread_mutex_unlock(&D.lock);PrinterStatus s;int rc=moon_fetch(&D.moon,&c,&s);double now=mono();if(rc)s.connected=false;pthread_mutex_lock(&D.lock);D.latest_status=s;snprintf(D.moon_url,sizeof D.moon_url,"%s",D.moon.url);pthread_mutex_unlock(&D.lock);update_chamber_led(&s,&c,now);pthread_mutex_lock(&D.lock);wled_engine_status(&D.engine,&s);int ms=wled_engine_poll_interval(&D.engine);pthread_mutex_unlock(&D.lock);sleep_ms(ms);}return NULL;}
+static void *poll_loop(void*unused){(void)unused;while(!D.stop){pthread_mutex_lock(&D.lock);WledConfig c=D.cfg;pthread_mutex_unlock(&D.lock);PrinterStatus s;int rc=moon_fetch(&D.moon,&c,&s);double now=mono();if(rc)s.connected=false;
+  if(s.connected&&!strcmp(s.klippy,"ready")&&!D.chamber_led_startup_attempted){
+   D.chamber_led_startup_attempted=true;
+   if(c.chamber_led_startup_off){
+    if(!s.has_chamber_led)logmsg("startup chamber LED '%s' not found; continuing",c.chamber_led_name);
+    else{
+     char script[160];snprintf(script,sizeof script,"SET_LED LED=%s WHITE=0",c.chamber_led_name);
+     if(moon_run_script(&D.moon,&c,script)==0)logmsg("startup chamber LED '%s' switched off",c.chamber_led_name);
+     else logmsg("startup chamber LED '%s' switch-off failed; continuing",c.chamber_led_name);
+    }
+   }
+  }
+  pthread_mutex_lock(&D.lock);D.latest_status=s;snprintf(D.moon_url,sizeof D.moon_url,"%s",D.moon.url);pthread_mutex_unlock(&D.lock);update_chamber_led(&s,&c,now);pthread_mutex_lock(&D.lock);wled_engine_status(&D.engine,&s);int ms=wled_engine_poll_interval(&D.engine);pthread_mutex_unlock(&D.lock);sleep_ms(ms);}return NULL;}
 static void *control_loop(void*unused){(void)unused;while(!D.stop){sleep_ms(500);pthread_mutex_lock(&D.lock);WledConfig c=D.cfg;bool desired=D.desired_power,ok=D.info_ok;double last=D.last_info;pthread_mutex_unlock(&D.lock);if(!c.enabled||!c.wled_host[0])continue;double now=mono();if(now-last>=15||!ok){pthread_mutex_lock(&D.lock);D.last_info=now;pthread_mutex_unlock(&D.lock);WledInfo info;if(wled_fetch_info_at(c.wled_host,D.wled_http_port,&info,3)==0){pthread_mutex_lock(&D.lock);if(!D.info_ok)logmsg("WLED connected: %s (%d LEDs)",info.name,info.count);D.info=info;snprintf(D.wled_ip,sizeof D.wled_ip,"%s",info.ip);D.info_ok=true;D.engine.detected_leds=info.count;D.applied_power=-1;D.applied_master=-1;pthread_mutex_unlock(&D.lock);}else{pthread_mutex_lock(&D.lock);if(D.info_ok)logmsg("WLED unreachable");D.info_ok=false;D.last_info=now-13;pthread_mutex_unlock(&D.lock);continue;}}pthread_mutex_lock(&D.lock);ok=D.info_ok;int applied=D.applied_power,applied_master=D.applied_master;pthread_mutex_unlock(&D.lock);if(!ok)continue;int master=c.master_brightness;if(applied!=(int)desired||(desired&&applied_master!=master)){if(wled_set_state_at(c.wled_host,D.wled_http_port,desired,master,3)==0){pthread_mutex_lock(&D.lock);D.applied_power=(int)desired;if(desired)D.applied_master=master;pthread_mutex_unlock(&D.lock);}else{logmsg("WLED state change failed");pthread_mutex_lock(&D.lock);D.info_ok=false;pthread_mutex_unlock(&D.lock);}}}return NULL;}
 static void *render_loop(void*unused){(void)unused;while(!D.stop){double start=mono();pthread_mutex_lock(&D.lock);WledConfig c=D.cfg;Frame f={0};bool power=true;if(wled_engine_render(&D.engine,start,&f,&power)){pthread_mutex_unlock(&D.lock);sleep_ms(50);continue;}power=power&&!D.manual_off;D.desired_power=power;pthread_mutex_unlock(&D.lock);if(c.enabled&&c.wled_host[0]&&power){struct in_addr resolved;if(!oc_resolve_ipv4(c.wled_host,&resolved)){char ip[64];if(inet_ntop(AF_INET,&resolved,ip,sizeof ip)){pthread_mutex_lock(&D.lock);snprintf(D.wled_ip,sizeof D.wled_ip,"%s",ip);pthread_mutex_unlock(&D.lock);}}if(c.reverse){for(size_t i=0;i<f.count/2;i++){RGB t=f.pixels[i];f.pixels[i]=f.pixels[f.count-1-i];f.pixels[f.count-1-i]=t;}}uint8_t *bytes=wled_frame_bytes(&f);if(bytes){size_t n=f.count*3;double now=mono();if(n!=D.last_payload_len||!D.last_payload||memcmp(bytes,D.last_payload,n)||now-D.last_send>=.5){if(wled_send_frame(c.wled_host,c.udp_port,bytes,f.count,c.offset)==0)D.sent_ok=true;else D.sent_ok=false;free(D.last_payload);D.last_payload=malloc(n);if(D.last_payload){memcpy(D.last_payload,bytes,n);D.last_payload_len=n;}else D.last_payload_len=0;D.last_send=now;}free(bytes);}}free(f.pixels);int fps=c.fps<5?5:c.fps>40?40:c.fps;sleep_ms((int)fmax(0,1000.0/fps-(mono()-start)*1000));}return NULL;}
 static int send_all(int fd,const void*b,size_t n){const char*p=b;while(n){ssize_t z=send(fd,p,n,0);if(z<0&&errno==EINTR)continue;if(z<=0)return -1;p+=z;n-=(size_t)z;}return 0;}
@@ -71,7 +116,7 @@ static int serve_client(int fd){char method[16],path[2048],body[MAX_BODY+1];int 
  if(strcmp(method,"GET"))return json_response(fd,404,"{\"error\":\"not found\"}");
  if(!strcmp(path,"/"))strcpy(path,"/index.html");
  if(strstr(path,".."))return json_response(fd,404,"{\"error\":\"not found\"}");
- char file[1024];snprintf(file,sizeof file,"%s%s",D.web_dir,path);
+ char file[4096];snprintf(file,sizeof file,"%s%s",D.web_dir,path);
  unsigned char *data=NULL;size_t z=0;
  if(read_binary(file,&data,&z))return json_response(fd,404,"{\"error\":\"not found\"}");
  const char*type="application/octet-stream";

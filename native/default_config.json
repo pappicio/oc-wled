@@ -3,6 +3,7 @@
   "enabled": true,
   "language": "auto",
   "moonraker_url": "",
+  "chamber_led": { "startup_off": true, "name": "chamber_led" },
   "wled": {
     "host": "",
     "udp_port": 21324,
