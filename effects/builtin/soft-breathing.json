@@ -1,0 +1,15 @@
+{
+  "format": "oc-wled-effect/1",
+  "name": "Soft breathing",
+  "author": "OpenCreator",
+  "description": "Slow amber breathing on the whole strip.",
+  "duration_s": 3,
+  "layers": [
+    {
+      "type": "breathe",
+      "color": "#ffa000",
+      "period_s": 3,
+      "floor": 10
+    }
+  ]
+}

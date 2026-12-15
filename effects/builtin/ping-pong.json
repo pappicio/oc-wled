@@ -1,0 +1,24 @@
+{
+  "format": "oc-wled-effect/1",
+  "name": "Ping-pong",
+  "author": "OpenCreator",
+  "description": "A single bright dot bouncing along the strip.",
+  "duration_s": 3,
+  "layers": [
+    {
+      "type": "solid",
+      "color": "#000010",
+      "brightness": 30
+    },
+    {
+      "type": "chase",
+      "colors": [
+        "#ffffff",
+        "#00a2ff"
+      ],
+      "speed": 0.4,
+      "width": 5,
+      "bounce": true
+    }
+  ]
+}

@@ -3,6 +3,7 @@
 #define _GNU_SOURCE
 #include <arpa/inet.h>
 #include <ctype.h>
+#include <dirent.h>
 #include <errno.h>
 #include <math.h>
 #include <netinet/in.h>
@@ -550,6 +551,9 @@ typedef struct {
     double p;
     int has_motion;
     char motion[12];
+    int fixed;          /* static test: carriage held at a fraction of the travel */
+    double frac[2];     /* X / Y position as fraction of max travel (0, 0.5, 1) */
+    int x2_inverted;    /* static test: X2 mirrored instead of following X1 */
     double start, until;
 } Override;
 
@@ -581,6 +585,8 @@ static struct {
     double pos;
     int has_seg[3];
     double seg_pos[3];
+    int dbg_has[3];            /* last target LED of x1 / y / x2 (for the static tests) */
+    int dbg_local[3], dbg_count[3], dbg_global[3];
     int has_last;
     double last;
     int has_key;
@@ -610,6 +616,8 @@ static int engine_n(void)
     return DEFAULT_LEDS;
 }
 
+static int custom_carriage_active(void);
+
 static int poll_interval_ms(void)
 {
     const Json *eng = cfg_sec("engine"), *pr = cfg_sec("states.printing");
@@ -617,6 +625,7 @@ static int poll_interval_ms(void)
     int carriage_effect = !strcmp(effect, "carriage") || !strcmp(effect, "carriage_progress");
     int preprint, follows;
     if (E.status.connected && E.status.has_led) return (int)gn(eng, "poll_carriage_ms");
+    if (custom_carriage_active()) return (int)gn(eng, "poll_carriage_ms");
     preprint = E.status.connected && !strcmp(E.status.print_state, "printing") && E.status.filament_used < 1.0;
     follows = (!strcmp(E.state, "printing") || !strcmp(E.state, "idle") || preprint) && carriage_effect;
     if (follows) return (int)gn(eng, "poll_carriage_ms");
@@ -813,11 +822,37 @@ static void decide(double now, char *state, Info *info)
 
 static int homed_xy(const Status *s) { return s->has_pos && strchr(s->homed, 'x') && strchr(s->homed, 'y'); }
 
+/* Calibrated carriage position (0..1) from a physical coordinate in mm: same maths for the real carriage
+ * and for the static tests, so max travel and min/max offset adjust are always honoured. */
+static double cal_u(const Json *st, int axis, double position)
+{
+    double limit = gn(st, axis == 0 ? "max_x" : "max_y");
+    double raw_u, mn, mx, offset, den;
+    if (limit <= 0 && jget(st, axis == 0 ? "max_x" : "max_y") == NULL) limit = 256;
+    den = limit > 1e-6 ? limit : 1e-6;
+    raw_u = clamp01(position / den);
+    mn = gn(st, axis == 0 ? "x_min_offset_adjust" : "y_min_offset_adjust");
+    mx = gn(st, axis == 0 ? "x_max_offset_adjust" : "y_max_offset_adjust");
+    offset = mn + (mx - mn) * raw_u;
+    return clamp01((position + offset) / den);
+}
+
+/* simulated physical position (mm) of a static test on one axis */
+static double fixed_pos_mm(const Json *st, int axis)
+{
+    double limit = gn(st, axis == 0 ? "max_x" : "max_y");
+    if (limit <= 0 && jget(st, axis == 0 ? "max_x" : "max_y") == NULL) limit = 256;
+    return E.ov.frac[axis] * limit;
+}
+
 /* st: printing section; axis/invert passed explicitly */
 static double carriage_u(double now, const Status *status, const Json *st, const char *axis_s, int invert)
 {
     double u;
-    if (E.ov_on && !strcmp(E.ov.state, "printing")) {
+    if (E.ov_on && !strcmp(E.ov.state, "printing") && E.ov.fixed) {
+        int axis = !strcmp(axis_s, "x") ? 0 : 1;
+        u = cal_u(st, axis, fixed_pos_mm(st, axis));
+    } else if (E.ov_on && !strcmp(E.ov.state, "printing")) {
         const char *motion = E.ov.has_motion ? E.ov.motion : "";
         if (!strcmp(motion, "x") && !strcmp(axis_s, "y")) u = 0.5;
         else if (!strcmp(motion, "y") && !strcmp(axis_s, "x")) u = 0.5;
@@ -825,14 +860,7 @@ static double carriage_u(double now, const Status *status, const Json *st, const
     } else if (status->connected) {
         if (homed_xy(status)) {
             int axis = !strcmp(axis_s, "x") ? 0 : 1;
-            double limit = gn(st, axis == 0 ? "max_x" : "max_y");
-            double position = status->pos[axis], raw_u, mn, mx, offset;
-            if (limit <= 0 && jget(st, axis == 0 ? "max_x" : "max_y") == NULL) limit = 256;
-            raw_u = clamp01(position / (limit > 1e-6 ? limit : 1e-6));
-            mn = gn(st, axis == 0 ? "x_min_offset_adjust" : "y_min_offset_adjust");
-            mx = gn(st, axis == 0 ? "x_max_offset_adjust" : "y_max_offset_adjust");
-            offset = mn + (mx - mn) * raw_u;
-            u = clamp01((position + offset) / (limit > 1e-6 ? limit : 1e-6));
+            u = cal_u(st, axis, status->pos[axis]);
         } else u = 0.5;
     } else {
         u = clamp01(status->progress);
@@ -908,11 +936,16 @@ static Frame draw_printing(int n, const Info *info, double now, double dt, const
             Frame part;
             if (!seg_geom(st, names[q], n, &start, &count)) continue;
             if (q == 2) reverse = !reverse;
+            if (q == 2 && E.ov_on && E.ov.fixed && E.ov.x2_inverted) reverse = !reverse; /* static test: X2 mirrored */
             u = reverse ? 1.0 - axis_u[axes[q]] : axis_u[axes[q]];
             target = u * (count - 1 > 0 ? count - 1 : 0);
             pos = smooth(E.seg_pos[q], E.has_seg[q], target, dt);
             E.seg_pos[q] = pos;
             E.has_seg[q] = 1;
+            E.dbg_has[q] = 1;
+            E.dbg_local[q] = (int)(target + 0.5);
+            E.dbg_count[q] = count;
+            E.dbg_global[q] = start + E.dbg_local[q];
             if (!strcmp(effect, "carriage_progress"))
                 part = fx_carriage_progress(count, pos, progress, hexc(gs(st, "progress_color")), glow, base_level,
                                             glow_level, gn(st, "glow_width"));
@@ -935,12 +968,18 @@ static Frame draw_printing(int n, const Info *info, double now, double dt, const
     }
 }
 
+#include "custom.inc"
+
 static double level_of(const Json *st) { return (jget(st, "brightness") ? gn(st, "brightness") : 100.0) / 100.0; }
 
 static Frame draw_effect(const char *state, const Info *info, double now, double dt, int n)
 {
     const Json *states = cfg_sec("states");
     const Json *st;
+    {
+        Frame cf;
+        if (custom_draw(state, info, now, dt, n, &cf)) return cf; /* user / shared layer effect */
+    }
     if (!strcmp(state, "heating")) {
         C3 stops[6];
         int cnt = 0, k;
@@ -1073,9 +1112,10 @@ static int engine_render(char *state_out)
     E.has_last = 1;
     decide(now, state, &info);
     frame = draw(state, &info, now, dt, n);
-    if (!strcmp(state, "idle") ||
-        ((!strcmp(state, "heating") || !strcmp(state, "ready")) && !strcmp(E.status.print_state, "printing") &&
-         E.status.filament_used < 1.0))
+    if (!custom_for(state) &&
+        (!strcmp(state, "idle") ||
+         ((!strcmp(state, "heating") || !strcmp(state, "ready")) && !strcmp(E.status.print_state, "printing") &&
+          E.status.filament_used < 1.0)))
         apply_overlay(&frame, now, n, dt);
     {
         const char *kind = info.has_kind ? info.kind : "";
@@ -1623,6 +1663,7 @@ static void daemon_set_config(const Json *raw)
         engine_set_detected(0);
     }
     applied_power = applied_master = -1;
+    custom_reload();
     pthread_mutex_unlock(&G);
     wake_up();
 }
@@ -1822,7 +1863,7 @@ static void *control_loop(void *arg)
         pthread_mutex_unlock(&G);
         if (power != applied_power || (power && master != applied_master)) {
             char body[100];
-            if (power) snprintf(body, sizeof(body), "{\"on\": true, \"bri\": %d, \"lor\": 0, \"live\": false}", master);
+            if (power) snprintf(body, sizeof(body), "{\"on\": true, \"bri\": %d, \"lor\": 0}", master);
             else snprintf(body, sizeof(body), "{\"on\": false}");
             if (link_post_state(&LINK, host, body, err, sizeof(err)) == 0) {
                 applied_power = power;
@@ -1873,7 +1914,7 @@ static void *render_loop(void *arg)
             unsigned char *payload = malloc((size_t)out.n * 3 + 1);
             size_t len = to_bytes(&out, payload);
             double now = mono();
-            if (!last_payload || len != last_len || memcmp(payload, last_payload, len) != 0 || now - last_send >= 0.5) {
+            if (!last_payload || len != last_len || memcmp(payload, last_payload, len) != 0 || now - last_send >= 0.25) {
                 link_send(&LINK, host, port, &out, offset);
                 free(last_payload);
                 last_payload = payload;
@@ -1955,6 +1996,30 @@ static Json *daemon_status(void)
     jset(r, "testing", jbool(E.ov_on));
     if (E.ov_on && E.ov.has_motion) jset(r, "test_motion", jstr(E.ov.motion));
     else jset(r, "test_motion", jnull());
+    if (E.ov_on && E.ov.fixed) {
+        const Json *pst = cfg_sec("states.printing");
+        Json *ts = jobj(), *leds = jobj();
+        static const char *const NAMES[3] = {"x1", "y", "x2"};
+        int q;
+        jset(ts, "x_mm", jdbl(nearbyint(fixed_pos_mm(pst, 0) * 10.0) / 10.0));
+        jset(ts, "y_mm", jdbl(nearbyint(fixed_pos_mm(pst, 1) * 10.0) / 10.0));
+        jset(ts, "x_frac", jdbl(E.ov.frac[0]));
+        jset(ts, "y_frac", jdbl(E.ov.frac[1]));
+        jset(ts, "x2", jstr(E.ov.x2_inverted ? "inverted" : "same"));
+        jset(ts, "x_u", jdbl(nearbyint(cal_u(pst, 0, fixed_pos_mm(pst, 0)) * 1000.0) / 1000.0));
+        jset(ts, "y_u", jdbl(nearbyint(cal_u(pst, 1, fixed_pos_mm(pst, 1)) * 1000.0) / 1000.0));
+        for (q = 0; q < 3; q++) {
+            Json *l;
+            if (!E.dbg_has[q]) continue;
+            l = jobj();
+            jset(l, "led", jint(E.dbg_local[q]));
+            jset(l, "of", jint(E.dbg_count[q]));
+            jset(l, "global", jint(E.dbg_global[q]));
+            jset(leds, NAMES[q], l);
+        }
+        jset(ts, "leds", leds);
+        jset(r, "test_static", ts);
+    } else jset(r, "test_static", jnull());
     pr = jobj();
     jset(pr, "connected", jbool(s->connected));
     jset(pr, "klippy", jstr(s->klippy));
@@ -2165,10 +2230,13 @@ static const char *mime_of(const char *p)
     return "application/octet-stream";
 }
 
+#include "custom_api.inc"
+
 static void handle_get(Req *rq)
 {
     const char *path = rq->path;
     if (!strcmp(path, "/api/status")) { send_json(rq, 200, daemon_status()); return; }
+    if (!strcmp(path, "/api/effects")) { api_effects_list(rq); return; }
     if (!strcmp(path, "/api/config")) {
         Json *r = jobj(), *ts = jarr();
         size_t k;
@@ -2206,7 +2274,7 @@ static int is_test_state(const char *s)
 static int valid_motion(const Json *m)
 {
     return !m || m->t == J_NULL ||
-           (m->t == J_STR && (!strcmp(m->s, "x") || !strcmp(m->s, "y") || !strcmp(m->s, "diagonal")));
+           (m->t == J_STR && (!strcmp(m->s, "x") || !strcmp(m->s, "y") || !strcmp(m->s, "diagonal") || !strcmp(m->s, "static")));
 }
 
 static void handle_post(Req *rq)
@@ -2229,6 +2297,12 @@ static void handle_post(Req *rq)
         jset(r, "config", json_dup(CFG));
         pthread_mutex_unlock(&G);
         send_json(rq, 200, r);
+    } else if (!strcmp(path, "/api/effects/get")) {
+        api_effects_get(rq, data);
+    } else if (!strcmp(path, "/api/effects/save")) {
+        api_effects_save(rq, data);
+    } else if (!strcmp(path, "/api/effects/delete")) {
+        api_effects_delete(rq, data);
     } else if (!strcmp(path, "/api/wled/check")) {
         char host[300];
         py_str(jget(data, "host"), host, sizeof(host));
@@ -2236,8 +2310,8 @@ static void handle_post(Req *rq)
         send_json(rq, 200, check_wled(host));
     } else if (!strcmp(path, "/api/test")) {
         const Json *pj = jget(data, "progress"), *mj = jget(data, "motion"), *sj = jget(data, "seconds");
-        double progress = 0, seconds = 20;
-        int has_p = 0;
+        double progress = 0, seconds = 20, fixed_frac[2] = {0.5, 0.5};
+        int has_p = 0, fixed_on = 0, fixed_x2_inv = 0;
         char state[64];
         if (pj && pj->t != J_NULL) {
             if (py_float(pj, &progress, msg, sizeof(msg)) != 0) goto bad;
@@ -2249,8 +2323,49 @@ static void handle_post(Req *rq)
         if (sj) {
             if (py_float(sj, &seconds, msg, sizeof(msg)) != 0) goto bad;
         }
-        seconds = seconds < 1.0 ? 1.0 : seconds > 120.0 ? 120.0 : seconds;
+        {
+            int is_static = mj && mj->t == J_STR && !strcmp(mj->s, "static");
+            seconds = seconds < 1.0 ? 1.0 : seconds > (is_static ? 600.0 : 120.0) ? (is_static ? 600.0 : 120.0) : seconds;
+            if (is_static) {
+                /* static test: x / y = start|center|end, x2 = same|inverted */
+                const Json *xj = jget(data, "x"), *yj = jget(data, "y"), *x2j = jget(data, "x2");
+                static const char *const POS[] = {"start", "center", "end"};
+                static const double FRAC[] = {0.0, 0.5, 1.0};
+                int k, ok;
+                fixed_frac[0] = fixed_frac[1] = 0.5;
+                for (k = 0; k < 2; k++) {
+                    const Json *pj = k == 0 ? xj : yj;
+                    int q;
+                    if (!pj || pj->t == J_NULL) continue;
+                    ok = 0;
+                    if (pj->t == J_STR)
+                        for (q = 0; q < 3; q++)
+                            if (!strcmp(pj->s, POS[q])) { fixed_frac[k] = FRAC[q]; ok = 1; }
+                    if (!ok) { snprintf(msg, sizeof(msg), "position must be start, center or end"); goto bad; }
+                }
+                if (x2j && x2j->t != J_NULL) {
+                    if (x2j->t != J_STR || (strcmp(x2j->s, "same") && strcmp(x2j->s, "inverted"))) {
+                        snprintf(msg, sizeof(msg), "x2 must be same or inverted");
+                        goto bad;
+                    }
+                    fixed_x2_inv = !strcmp(x2j->s, "inverted");
+                }
+                fixed_on = 1;
+            }
+        }
         if (!is_test_state(state)) { snprintf(msg, sizeof(msg), "unknown state"); goto bad; }
+        {
+            const Json *cj = jget(data, "custom");
+            Json *cust = NULL;
+            if (cj && cj->t != J_NULL) {
+                cust = effect_validate(cj, msg, sizeof(msg));
+                if (!cust) goto bad;
+            }
+            pthread_mutex_lock(&G);
+            json_free(OV_CUSTOM);
+            OV_CUSTOM = cust;
+            pthread_mutex_unlock(&G);
+        }
         pthread_mutex_lock(&G);
         E.ov_on = 1;
         memset(&E.ov, 0, sizeof(E.ov));
@@ -2260,6 +2375,13 @@ static void handle_post(Req *rq)
         if (mj && mj->t == J_STR) {
             E.ov.has_motion = 1;
             snprintf(E.ov.motion, sizeof(E.ov.motion), "%s", mj->s);
+        }
+        if (fixed_on) {
+            E.ov.fixed = 1;
+            E.ov.frac[0] = fixed_frac[0];
+            E.ov.frac[1] = fixed_frac[1];
+            E.ov.x2_inverted = fixed_x2_inv;
+            memset(E.dbg_has, 0, sizeof(E.dbg_has));
         }
         E.ov.start = mono();
         E.ov.until = E.ov.start + seconds;
@@ -2366,6 +2488,7 @@ int main(int argc, char **argv)
     snprintf(CFG_PATH, sizeof(CFG_PATH), "%s/config.json", DATA);
     snprintf(STATE_PATH, sizeof(STATE_PATH), "%s/state.json", DATA);
     snprintf(CL_PATH, sizeof(CL_PATH), "%s/chamber_led_state.json", DATA);
+    snprintf(EFF_USER, sizeof(EFF_USER), "%s/effects", DATA);
     {
         const char *d = getenv("OC_PLUGIN_ROOT");
         if (d && *d) snprintf(exe, sizeof(exe), "%s", d);
@@ -2378,6 +2501,7 @@ int main(int argc, char **argv)
             if ((s = strrchr(exe, '/'))) *s = '\0';
         }
         snprintf(WEB_DIR, sizeof(WEB_DIR), "%s/web", exe);
+        snprintf(EFF_BUILTIN, sizeof(EFF_BUILTIN), "%s/effects/builtin", exe);
     }
     snprintf(oc, sizeof(oc), "%s", envd("OC_ROOT", "/usr/data/opencreator"));
     {
@@ -2402,6 +2526,7 @@ int main(int argc, char **argv)
         }
     }
     CFG = load_config();
+    custom_reload();
     status_init(&E.status);
     status_init(&moon_status);
     snprintf(E.state, sizeof(E.state), "idle");

@@ -1,0 +1,22 @@
+{
+  "format": "oc-wled-effect/1",
+  "name": "Thermometer",
+  "author": "OpenCreator",
+  "description": "Fills up with the state's progress (heating, printing, cooldown); loops on time in the other states.",
+  "duration_s": 8,
+  "layers": [
+    {
+      "type": "solid",
+      "color": "#202020",
+      "brightness": 12
+    },
+    {
+      "type": "fill",
+      "colors": [
+        "#ffffff",
+        "#ff0000"
+      ],
+      "drive": "progress"
+    }
+  ]
+}

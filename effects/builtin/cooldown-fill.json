@@ -1,0 +1,22 @@
+{
+  "format": "oc-wled-effect/1",
+  "name": "Cooldown fill",
+  "author": "OpenCreator",
+  "description": "Red to blue while the hotend cools down.",
+  "duration_s": 8,
+  "layers": [
+    {
+      "type": "solid",
+      "color": "#101010",
+      "brightness": 10
+    },
+    {
+      "type": "fill",
+      "colors": [
+        "#ff2000",
+        "#0040ff"
+      ],
+      "drive": "progress"
+    }
+  ]
+}

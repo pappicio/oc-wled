@@ -1,0 +1,29 @@
+{
+  "format": "oc-wled-effect/1",
+  "name": "Carriage glow (3 segments)",
+  "author": "OpenCreator",
+  "description": "Dim background with a glow following the carriage: X1 and X2 follow X, the centre follows Y. Respects max travel and offsets.",
+  "duration_s": 6,
+  "layers": [
+    {
+      "type": "solid",
+      "color": "#ffffff",
+      "brightness": 12
+    },
+    {
+      "type": "carriage",
+      "target": "x1+x2",
+      "link": "same",
+      "axis": "x",
+      "color": "#ffffff",
+      "width": 8
+    },
+    {
+      "type": "carriage",
+      "target": "y",
+      "axis": "y",
+      "color": "#00a2ff",
+      "width": 8
+    }
+  ]
+}

@@ -20,6 +20,9 @@ chmod 755 "$BIN" "$PLUGIN_DIR/scripts/start.sh" 2>/dev/null || true
 # The web page and the Mainsail menu are read by the web server, not as root.
 chmod 755 "$PLUGIN_DIR" "$PLUGIN_DIR/web" 2>/dev/null || true
 chmod 644 "$PLUGIN_DIR"/web/* 2>/dev/null || true
+# Built-in effects (read by the daemon); user effects live in the data directory.
+chmod 755 "$PLUGIN_DIR/effects" "$PLUGIN_DIR/effects/builtin" 2>/dev/null || true
+chmod 644 "$PLUGIN_DIR"/effects/builtin/* 2>/dev/null || true
 
 "$PYTHON" -I "$PLUGIN_DIR/scripts/oc_navi.py" add "OC WLED" 8790 "/" "$ICON" 92 ||
     echo "[OpenCreator WLED] WARNING: Mainsail menu not changed."

@@ -1,0 +1,19 @@
+{
+  "format": "oc-wled-effect/1",
+  "name": "Red flash",
+  "author": "OpenCreator",
+  "description": "Hard red flashing, for cancelled prints and errors.",
+  "duration_s": 2,
+  "layers": [
+    {
+      "type": "solid",
+      "color": "#000000"
+    },
+    {
+      "type": "flash",
+      "color": "#ff0000",
+      "hz": 2.5,
+      "duty": 50
+    }
+  ]
+}

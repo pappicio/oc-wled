@@ -1,0 +1,14 @@
+{
+  "format": "oc-wled-effect/1",
+  "name": "Rainbow",
+  "author": "OpenCreator",
+  "description": "Classic rainbow sliding along the strip.",
+  "duration_s": 6,
+  "layers": [
+    {
+      "type": "rainbow",
+      "speed": 0.15,
+      "scale": 1
+    }
+  ]
+}

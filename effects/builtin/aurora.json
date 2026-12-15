@@ -1,0 +1,19 @@
+{
+  "format": "oc-wled-effect/1",
+  "name": "Aurora",
+  "author": "OpenCreator",
+  "description": "Slow drifting green, teal and violet.",
+  "duration_s": 10,
+  "layers": [
+    {
+      "type": "gradient",
+      "colors": [
+        "#00ff88",
+        "#00b4ff",
+        "#8a2be2"
+      ],
+      "scale": 2,
+      "speed": 0.06
+    }
+  ]
+}

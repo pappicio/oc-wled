@@ -1,0 +1,25 @@
+{
+  "format": "oc-wled-effect/1",
+  "name": "Sparkles",
+  "author": "OpenCreator",
+  "description": "Gold and white twinkles over a warm glow, nice for a finished print.",
+  "duration_s": 6,
+  "layers": [
+    {
+      "type": "solid",
+      "color": "#ff6a00",
+      "brightness": 12
+    },
+    {
+      "type": "sparkle",
+      "colors": [
+        "#ffd60a",
+        "#ffffff",
+        "#ff9500"
+      ],
+      "density": 18,
+      "speed": 1.2,
+      "blend": "add"
+    }
+  ]
+}

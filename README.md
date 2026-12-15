@@ -13,6 +13,7 @@ Controls a WiFi WLED LED strip (any LED count, automatically detected) using liv
 - **Ready**: soft breathing colour when the printer reaches the target temperature.
 - **Printing**: live carriage tracking with a bright moving highlight, configurable background and glow width.
 - **Carriage progress**: carriage-based progress effect.
+- **Custom effects**: layer based effects per state, see below.
 - **Tool colours**: optional tool-specific background colours during printing.
 - **Paused, complete, cancelled, cooldown, error and idle**: independent configurable effects.
 - **Idle carriage tracking**: optionally keep following carriage movement outside prints, using the configured idle background colour and brightness.
@@ -70,6 +71,70 @@ When virtual segments are enabled, additional carriage simulations are available
 - **Diagonal**: tests X and Y together.
 
 The simulations move back and forth so that segment positions, start indices and LED counts can be checked without physically moving the printer.
+
+## Static carriage tests
+
+Under the **Printing** card (with the 3 virtual segments enabled) there are static tests next to the moving
+simulations. The simulated carriage stays where you click until you press **Stop test**, and it goes through
+exactly the same maths as the real carriage: **max travel** and **Min/Max Offset Adjust** are applied.
+
+- **X1 + X2 · same side**: Start / Centre / End of the X travel, X1 and X2 on the same physical side.
+- **X1 + X2 · inverted**: X1 at the chosen position, X2 on the opposite side (X1 right → X2 left).
+- **Y**: Start / Centre / End of the Y travel.
+
+Start = 0 mm, Centre = half of the max travel, End = max travel. Below the buttons the page shows the simulated
+position in mm, the calibrated position and which LED is lit in each segment (`LED 12/22 (#12)` = index inside
+the segment / segment size / index on the strip), so you can compare it with the real carriage placed at the same point.
+
+## Custom effects
+
+Every state card has an **Custom effect** selector (`Default` keeps the old behaviour). Effects are interchangeable:
+any effect can be used for any state. The **Effects editor** tab creates, edits, tests, imports and exports them.
+
+- Built-in effects ship in `effects/builtin/` (read only). Your own live in `oc_wled_data/effects/` (`u:<name>`).
+- **Test on the strip** plays the effect on the real LEDs without saving it; **Use for state** assigns it.
+- Export / import is a plain `.json` file, so effects can be shared (a forum post, a GitHub folder, ...).
+- Effects are data only: nothing is executed. The daemon validates and clamps everything (max 8 layers, 16 KB).
+
+### Format (`oc-wled-effect/1`)
+
+```json
+{
+  "format": "oc-wled-effect/1",
+  "name": "Chase mirrored",
+  "author": "you",
+  "description": "optional",
+  "duration_s": 4,
+  "layers": [
+    { "type": "solid", "target": "all", "color": "#200000", "brightness": 40 },
+    { "type": "chase", "target": "x1+x2", "link": "mirror", "colors": ["#ff3b30", "#ffa000"],
+      "speed": 0.5, "width": 6, "bounce": true },
+    { "type": "breathe", "target": "y", "color": "#ff3b30", "period_s": 2, "floor": 20 }
+  ]
+}
+```
+
+Layers are painted bottom to top. Common fields: `type`, `target` (`all`, `x1`, `y`, `x2`, `x1+x2`), `blend`
+(`replace`, `add`, `multiply`), `opacity` and `brightness` (0-100), `reverse`, `drive` (`time` or `progress`).
+
+| type | uses |
+| --- | --- |
+| `solid` | `color` |
+| `gradient` | `colors` (1-6), `scale` (repeats), `speed` (scroll) |
+| `rainbow` | `scale`, `speed` |
+| `breathe` | `color`, `period_s`, `floor` (%) |
+| `flash` | `color`, `hz`, `duty` (%) |
+| `chase` | `colors` (head to tail), `speed`, `width`, `count` (heads), `bounce` |
+| `sparkle` | `colors`, `density` (%), `speed` |
+| `fill` | `colors` (thermometer, follows the progress) |
+| `carriage` | `color`, `width`, `axis` (`x` or `y`); follows the real carriage with all calibrations |
+
+- `drive: "progress"` follows the progress of the state (heating, printing, cooldown). In the other states the layer
+  loops on `duration_s` instead, so the same effect works everywhere.
+- `target: x1 / y / x2 / x1+x2` needs **Use 3 virtual segments**; without it the layer covers the whole strip.
+- `link` (for X2 and X1+X2): `same` = X1 and X2 move together on the carriage (X2 is wired the other way round),
+  `mirror` = opposite physical directions.
+- API: `GET /api/effects`, `POST /api/effects/get|save|delete`, and `POST /api/test` accepts `{"state": ..., "custom": {...}}`.
 
 ## Enable or disable effects
 

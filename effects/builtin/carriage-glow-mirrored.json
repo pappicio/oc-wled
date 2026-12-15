@@ -1,0 +1,29 @@
+{
+  "format": "oc-wled-effect/1",
+  "name": "Carriage glow (X2 mirrored)",
+  "author": "OpenCreator",
+  "description": "Like Carriage glow, but X2 moves opposite to X1.",
+  "duration_s": 6,
+  "layers": [
+    {
+      "type": "solid",
+      "color": "#ffffff",
+      "brightness": 12
+    },
+    {
+      "type": "carriage",
+      "target": "x1+x2",
+      "link": "mirror",
+      "axis": "x",
+      "color": "#ff9500",
+      "width": 8
+    },
+    {
+      "type": "carriage",
+      "target": "y",
+      "axis": "y",
+      "color": "#00a2ff",
+      "width": 8
+    }
+  ]
+}
