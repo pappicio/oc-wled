@@ -1203,6 +1203,8 @@ typedef struct {
     char host[260], addr[64];
     int v6;
     double stamp;
+    int sticky;        /* keep the IP until resolver_forget() (name resolved once, then IP only) */
+    double fail_at;    /* last failed lookup, to avoid hammering Avahi */
 } Resolver;
 
 static void resolver_init(Resolver *r, double ttl)
@@ -1211,6 +1213,15 @@ static void resolver_init(Resolver *r, double ttl)
     pthread_mutex_init(&r->mu, NULL);
     r->ttl = ttl;
     r->stamp = -1e9;
+    r->fail_at = -1e9;
+}
+
+/* drop the cached IP: next use resolves the name again (e.g. WLED got a new DHCP address) */
+static void resolver_forget(Resolver *r)
+{
+    pthread_mutex_lock(&r->mu);
+    r->addr[0] = '\0';
+    pthread_mutex_unlock(&r->mu);
 }
 
 /* 0 ok (out/v6 filled), -1 unresolved */
@@ -1224,15 +1235,15 @@ static int resolver_get(Resolver *r, const char *host, char *out, size_t osz, in
         r->addr[0] = '\0';
         r->stamp = -1e9;
     }
-    if (!r->addr[0] || now - r->stamp >= r->ttl) {
+    if ((!r->addr[0] || (!r->sticky && now - r->stamp >= r->ttl)) && !(!r->addr[0] && now - r->fail_at < 5.0)) {
         char ip[64];
         int v = 0;
         int ok = resolve_host_ip(host, ip, sizeof(ip), &v) == 0;
-        r->stamp = ok ? now : now - r->ttl + 5.0;
         if (ok) {
             snprintf(r->addr, sizeof(r->addr), "%s", ip);
             r->v6 = v;
-        }
+            r->stamp = now;
+        } else r->fail_at = now;
     }
     rc = r->addr[0] ? 0 : -1;
     if (rc == 0) {
@@ -1530,6 +1541,7 @@ static Link LINK;
 static void link_init(Link *l)
 {
     resolver_init(&l->res, 60.0);
+    l->res.sticky = 1;
     l->sock = socket(AF_INET, SOCK_DGRAM, 0);
     l->has_ip = 0;
     l->ip[0] = '\0';
@@ -1656,6 +1668,8 @@ static int link_send(Link *l, const char *host, int port, const Frame *f, int of
 static int manual_off, info_ok, desired_power = 1, applied_power = -1, applied_master = -1;
 static Json *winfo;
 static double last_info, last_send;
+static double wl_prev_until;   /* WLED effect preview: plugin streaming paused until then */
+static char *wl_prev_hex;      /* colours read back from WLED /json/live during the preview */
 static unsigned char *last_payload;
 static size_t last_len;
 static Status moon_status;
@@ -1903,6 +1917,7 @@ static void *control_loop(void *arg)
                 engine_set_detected((int)c);
             } else {
                 if (info_ok) wlog("WLED unreachable: %s", err);
+                resolver_forget(&LINK.res);   /* maybe a new DHCP address: look the name up again */
                 info_ok = 0;
                 last_info = now - INFO_EVERY + 2.0;
             }
@@ -1912,6 +1927,7 @@ static void *control_loop(void *arg)
         pthread_mutex_lock(&G);
         power = desired_power;
         pthread_mutex_unlock(&G);
+        if (mono() < wl_prev_until) continue;
         if (power != applied_power || (power && master != applied_master)) {
             char body[100];
             if (power) snprintf(body, sizeof(body), "{\"on\": true, \"bri\": %d, \"lor\": 0}", master);
@@ -1954,7 +1970,7 @@ static void *render_loop(void *arg)
             offset = (int)gn(w, "offset");
             fps = (int)gn(jget(CFG, "engine"), "fps");
         }
-        if (enabled && host[0] && power) {
+        if (enabled && host[0] && power && !(mono() < wl_prev_until)) {
             int i;
             out = fdup(&E.out);
             if (reverse)
@@ -2038,6 +2054,8 @@ static Json *daemon_status(void)
         hex[len * 2] = '\0';
         free(b);
     } else hex = xstrdup("");
+    if (mono() < wl_prev_until && wl_prev_hex) { free(hex); hex = xstrdup(wl_prev_hex); }
+    jset(r, "wl_preview", jdbl(mono() < wl_prev_until ? wl_prev_until - mono() : 0.0));
     jset(r, "version", jstr(VERSION));
     jset(r, "enabled", jbool(gb(CFG, "enabled")));
     jset(r, "state", jstr(E.state));
@@ -2103,6 +2121,9 @@ static Json *daemon_status(void)
     return r;
 }
 
+static int wa_resolve(const char *host, char *ip, size_t isz, int *v6);
+static void wa_forget(void);
+
 static Json *check_wled(const char *host)
 {
     Json *r = jobj();
@@ -2115,7 +2136,7 @@ static Json *check_wled(const char *host)
         return r;
     }
     link_init(&probe);
-    if (link_ip(&probe, host, ip, sizeof(ip), &v6) != 0) {
+    if (wa_resolve(host, ip, sizeof(ip), &v6) != 0) {   /* cached IP, name looked up only once */
         char m[300];
         snprintf(m, sizeof(m), "cannot resolve %s", host);
         jset(r, "ok", jbool(0));
@@ -2124,8 +2145,9 @@ static Json *check_wled(const char *host)
         jset(r, "ok", jbool(0));
         jset(r, "error", jstr("not a local network address"));
     } else {
-        Json *inf = link_fetch_info(&probe, host, 4, err, sizeof(err));
+        Json *inf = link_fetch_info(&probe, ip, 4, err, sizeof(err));
         if (!inf) {
+            wa_forget();
             jset(r, "ok", jbool(0));
             jset(r, "error", jstr(err));
             jset(r, "ip", jstr(ip));
@@ -2362,6 +2384,16 @@ static void handle_post(Req *rq)
         char host[300];
         wa_host(data, host, sizeof(host));
         send_json(rq, 200, wled_read(host));
+    } else if (!strcmp(path, "/api/wled/preview")) {
+        send_json(rq, 200, wled_preview(data));
+    } else if (!strcmp(path, "/api/wled/preview/stop")) {
+        Json *r = jobj();
+        pthread_mutex_lock(&G);
+        wl_prev_until = 0;
+        pthread_mutex_unlock(&G);
+        wake_up();
+        jset(r, "ok", jbool(1));
+        send_json(rq, 200, r);
     } else if (!strcmp(path, "/api/wled/apply")) {
         send_json(rq, 200, wled_apply(data));
     } else if (!strcmp(path, "/api/wled/check")) {

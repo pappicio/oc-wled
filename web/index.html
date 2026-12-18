@@ -93,6 +93,9 @@ button {
   border-radius: 7px; padding: 6px 12px; cursor: pointer;
 }
 button:hover { border-color: var(--accent); }
+button { transition: transform .06s ease, filter .06s ease, box-shadow .06s ease; }
+button:not(:disabled):active { transform: translateY(1px) scale(.97); filter: brightness(.85); box-shadow: inset 0 2px 4px rgba(0,0,0,.35); }
+button:disabled { cursor: default; opacity: .55; }
 button.primary { background: var(--accent); color: var(--accent-ink); border-color: var(--accent); font-weight: 650; }
 button.primary:disabled { opacity: .45; cursor: default; }
 button.small { padding: 3px 9px; }
@@ -1194,7 +1197,7 @@ function pill(id, cls, text) {
 function showLive(s) {
   live = s;
   drawStrip(s.frame || "");
-  $("#live-state").textContent = tr("state")[s.state] || s.state;
+  $("#live-state").textContent = s.wl_preview > 0 ? (lang === "it" ? "prova effetto WLED" : "WLED effect test") : (tr("state")[s.state] || s.state);
   const p = s.printer, parts = [];
   if (p.connected) {
     const [ht, hg] = p.hotend, [bt, bg] = p.bed;
@@ -1240,6 +1243,7 @@ const WLT = {
     net_apply: "Applica e riavvia WLED", net_ask: "WLED si riavvia con le nuove impostazioni di rete. Continuare?",
     net_ok: "Fatto. WLED si sta riavviando: il plugin ora usa {host}.",
     conf: "Configurazione WLED", conf_d: "Rete, nome, LED, pin dati e luce all'accensione (salvata dentro WLED). Un solo Applica: WLED si riavvia una volta.",
+    pv: "▶ Prova effetto (10 s)", pv_start: "Avvio prova…", pv_stop: "■ Termina simulazione ({s}s)",
     pin: "Pin dati (GPIO)", apply: "Applica e riavvia WLED", ask: "WLED si riavvia con queste impostazioni. Continuare?",
     applying: "Invio a WLED…", waiting: "In attesa di WLED su {host}… ({s}s)", done: "Fatto: WLED è di nuovo online su {host}.",
     timeout: "WLED non risponde su {host} dopo 60s: controlla IP/gateway (o la rete) e premi Rileggi.",
@@ -1258,6 +1262,7 @@ const WLT = {
     net_apply: "Apply and reboot WLED", net_ask: "WLED will reboot with the new network settings. Continue?",
     net_ok: "Done. WLED is rebooting: the plugin now uses {host}.",
     conf: "WLED configuration", conf_d: "Network, name, LEDs, data pin and power-on light (stored inside WLED). One Apply: WLED reboots once.",
+    pv: "▶ Test effect (10 s)", pv_start: "Starting test…", pv_stop: "■ Stop simulation ({s}s)",
     pin: "Data pin (GPIO)", apply: "Apply and reboot WLED", ask: "WLED will reboot with these settings. Continue?",
     applying: "Sending to WLED…", waiting: "Waiting for WLED at {host}… ({s}s)", done: "Done: WLED is back online at {host}.",
     timeout: "WLED does not answer at {host} after 60s: check IP/gateway (or the network) and press Reload.",
@@ -1292,6 +1297,22 @@ async function wlRead() {
     WL.boot = {leds: r.led_len || 0, pin: r.led_pin ?? 16, fx: Number(cfg.wled.boot_effect) || 0, color: cfg.wled.boot_color || "#ffffff", bri: cfg.wled.boot_brightness || 50};
     WL.msg = null;
   } catch (e) { WL.msg = {text: wt("err", {e: e.message}), cls: "bad"}; }
+  WL.busy = ""; wlRender();
+}
+async function wlPreview() {
+  WL.busy = "preview"; WL.msg = null; WL.prevEnd = 0; wlRender();   // disable everything right away
+  try {
+    const r = await api("/api/wled/preview", {host: cfg.wled.host, fx: WL.boot.fx, color: WL.boot.color, bri: WL.boot.bri, seconds: 10});
+    if (!r.ok) throw new Error(r.error);
+    WL.prevEnd = Date.now() + r.seconds * 1000;
+    clearInterval(WL.prevTimer);
+    WL.prevTimer = setInterval(() => { if (Date.now() >= WL.prevEnd) wlPreviewEnd(false); else wlRender(); }, 500);
+  } catch (e) { WL.busy = ""; wlMsg(wt("err", {e: e.message}), "bad"); return; }
+  wlRender();
+}
+async function wlPreviewEnd(manual) {
+  clearInterval(WL.prevTimer); WL.prevTimer = null;
+  if (manual) { try { await api("/api/wled/preview/stop", {}); } catch (_) {} }
   WL.busy = ""; wlRender();
 }
 async function wlApply() {
@@ -1361,7 +1382,12 @@ function wlRender() {
   root.append(wlCard(wt("conf"), wt("conf_d"), f,
     el("div", {class: "acts"},
       el("button", {class: "primary", onclick: wlApply, disabled: busy || I.net_error ? "" : null}, wt("apply")),
+      WL.busy === "preview"
+        ? (WL.prevEnd ? el("button", {class: "danger", "data-keep": "1", onclick: () => wlPreviewEnd(true)}, wt("pv_stop", {s: Math.max(0, Math.ceil((WL.prevEnd - Date.now()) / 1000))}))
+                      : el("button", {disabled: ""}, wt("pv_start")))
+        : el("button", {onclick: wlPreview, disabled: busy ? "" : null}, wt("pv")),
       WL.busy === "apply" && WL.msg ? el("span", {class: "wlmsg"}, WL.msg.text) : null)));
+  if (WL.busy === "preview") root.querySelectorAll("input, select, button").forEach(x => { if (!x.dataset.keep) x.disabled = true; });
 }
 
 async function init() {

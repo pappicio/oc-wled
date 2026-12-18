@@ -9,26 +9,50 @@
 
 #define BOOT_PRESET 250
 
+static void spawn(void *(*fn)(void *), void *arg, size_t stack);
+
+/* Always talk to WLED by IP: a name (name.local) is resolved once and the IP kept until WLED stops answering.
+ * The streaming link already holds the IP of the configured host: reuse it, no second lookup. */
+static Resolver WA_RES;
+static pthread_once_t WA_RES_ONCE = PTHREAD_ONCE_INIT;
+static void wa_res_init(void) { resolver_init(&WA_RES, 60.0); WA_RES.sticky = 1; }
+static int wa_resolve(const char *host, char *ip, size_t isz, int *v6)
+{
+    pthread_once(&WA_RES_ONCE, wa_res_init);
+    if (!host || !*host) return -1;
+    pthread_mutex_lock(&LINK.res.mu);
+    if (!strcmp(LINK.res.host, host) && LINK.res.addr[0]) {
+        snprintf(ip, isz, "%s", LINK.res.addr);
+        if (v6) *v6 = LINK.res.v6;
+        pthread_mutex_unlock(&LINK.res.mu);
+        return 0;
+    }
+    pthread_mutex_unlock(&LINK.res.mu);
+    return resolver_get(&WA_RES, host, ip, isz, v6);
+}
+static void wa_forget(void)
+{
+    pthread_once(&WA_RES_ONCE, wa_res_init);
+    resolver_forget(&WA_RES);
+    resolver_forget(&LINK.res);
+}
+
 /* ---------- small HTTP helpers on a plain IPv4/host */
 
 static Json *wa_get(const char *host, const char *path, int timeout, char *err, size_t esz)
 {
-    Link probe;
     char ip[64], e2[100];
     int v6 = 0;
     SB u;
     HttpResp r;
     Json *j = NULL;
-    link_init(&probe);
-    if (link_ip(&probe, host, ip, sizeof(ip), &v6) != 0) {
+    if (wa_resolve(host, ip, sizeof(ip), &v6) != 0) {
         snprintf(err, esz, "non trovo %s", host);
-        close(probe.sock);
         return NULL;
     }
-    close(probe.sock);
     sb_init(&u);
     link_url(ip, v6, path, &u);
-    if (http_request("GET", u.p, NULL, NULL, 0, timeout, 2 * 1024 * 1024, &r) != 0) snprintf(err, esz, "%s", r.err);
+    if (http_request("GET", u.p, NULL, NULL, 0, timeout, 2 * 1024 * 1024, &r) != 0) { snprintf(err, esz, "%s", r.err); wa_forget(); }
     else if (r.status < 200 || r.status >= 300) snprintf(err, esz, "%s: HTTP %d", path, r.status);
     else {
         j = json_parse(r.body ? r.body : "", r.len, e2, sizeof(e2));
@@ -43,23 +67,19 @@ static int wa_post(const char *host, const char *path, const Json *body, char *e
 {
     char ip[64];
     int v6 = 0, ok;
-    Link probe;
     SB u;
     HttpResp r;
     size_t n;
     char *txt;
-    link_init(&probe);
-    if (link_ip(&probe, host, ip, sizeof(ip), &v6) != 0) {
+    if (wa_resolve(host, ip, sizeof(ip), &v6) != 0) {
         snprintf(err, esz, "non trovo %s", host);
-        close(probe.sock);
         return -1;
     }
-    close(probe.sock);
     txt = json_dump(body, -1, 0, &n);
     sb_init(&u);
     link_url(ip, v6, path, &u);
     ok = http_request("POST", u.p, "Content-Type: application/json\r\n", txt, n, 6, 65536, &r);
-    if (ok != 0) snprintf(err, esz, "%s", r.err);
+    if (ok != 0) { snprintf(err, esz, "%s", r.err); if (strcmp(path, "/json/state") != 0 || !strstr(txt, "\"rb\"")) wa_forget(); }
     else if (r.status < 200 || r.status >= 300) { snprintf(err, esz, "%s: HTTP %d", path, r.status); ok = -1; }
     http_resp_free(&r);
     sb_free(&u);
@@ -409,5 +429,251 @@ static Json *wled_apply(const Json *data)
     r = jobj();
     jset(r, "ok", jbool(1));
     jset(r, "host", jstr(newhost));
+    return r;
+}
+
+/* ---------- effect preview on the real strip: pause plugin streaming, show the look, read colours back */
+
+/* full-strip colours (hex RRGGBB...) -> plugin frame coordinates (offset, reverse, plugin LED count),
+   so the C preview (X1 / Y / X2) shows each colour on the right side. Takes ownership of all. */
+static void wl_prev_store(char *all)
+{
+    char *m;
+    const Json *wc;
+    long off, cnt, tot, i;
+    int rev;
+    pthread_mutex_lock(&G);
+    wc = jget(CFG, "wled");
+    off = (long)gn(wc, "offset");
+    cnt = engine_n();
+    tot = (long)(strlen(all) / 6);
+    rev = gb(wc, "reverse");
+    if (off < 0) off = 0;
+    m = malloc((size_t)cnt * 6 + 1);
+    for (i = 0; i < cnt; i++) {
+        long src = off + (rev ? cnt - 1 - i : i);
+        memcpy(m + i * 6, src < tot ? all + src * 6 : "000000", 6);
+    }
+    m[cnt * 6] = '\0';
+    for (i = 0; m[i]; i++) m[i] = (char)tolower((unsigned char)m[i]);
+    free(wl_prev_hex);
+    wl_prev_hex = m;
+    pthread_mutex_unlock(&G);
+    free(all);
+}
+
+static double wl_prev_left(void)
+{
+    double u;
+    pthread_mutex_lock(&G);
+    u = wl_prev_until;
+    pthread_mutex_unlock(&G);
+    return stopping ? 0 : u - mono();
+}
+
+static int ws_full_write(int fd, const unsigned char *b, size_t n)
+{
+    while (n) {
+        ssize_t w = send(fd, b, n, MSG_NOSIGNAL);
+        if (w <= 0) return -1;
+        b += w;
+        n -= (size_t)w;
+    }
+    return 0;
+}
+
+static int ws_full_read(int fd, unsigned char *b, size_t n)
+{
+    while (n) {
+        ssize_t r = recv(fd, b, n, 0);
+        if (r <= 0) return -1;
+        b += r;
+        n -= (size_t)r;
+    }
+    return 0;
+}
+
+/* client -> server frames must be masked */
+static int ws_send(int fd, int opcode, const char *data, size_t n)
+{
+    unsigned char h[8], mk[4] = {0x13, 0x57, 0x9b, 0xdf}, *buf;
+    size_t hl = 2, k;
+    int rc;
+    if (n > 125) return -1;
+    h[0] = (unsigned char)(0x80 | opcode);
+    h[1] = (unsigned char)(0x80 | n);
+    memcpy(h + hl, mk, 4);
+    hl += 4;
+    buf = malloc(hl + n);
+    memcpy(buf, h, hl);
+    for (k = 0; k < n; k++) buf[hl + k] = (unsigned char)data[k] ^ mk[k & 3];
+    rc = ws_full_write(fd, buf, hl + n);
+    free(buf);
+    return rc;
+}
+
+/* WLED "Peek": websocket /ws, send {"lv":true}, binary frames 'L', ver, [w, h,] r g b ... ; 0 if it worked */
+static int wl_prev_ws(const char *host)
+{
+    char ip[64], req[400], resp[1024];
+    int v6 = 0, fd, got = 0;
+    size_t rl = 0;
+    struct sockaddr_in sa;
+    struct timeval tv = {1, 0};
+    if (wa_resolve(host, ip, sizeof(ip), &v6) != 0 || v6) return -1;
+    fd = socket(AF_INET, SOCK_STREAM, 0);
+    if (fd < 0) return -1;
+    setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv));
+    setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &tv, sizeof(tv));
+    memset(&sa, 0, sizeof(sa));
+    sa.sin_family = AF_INET;
+    sa.sin_port = htons(80);
+    inet_pton(AF_INET, ip, &sa.sin_addr);
+    if (connect(fd, (struct sockaddr *)&sa, sizeof(sa)) != 0) { close(fd); return -1; }
+    snprintf(req, sizeof(req),
+             "GET /ws HTTP/1.1\r\nHost: %s\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n"
+             "Sec-WebSocket-Key: b2Mtd2xlZC1wcmV2aWV3IQ==\r\nSec-WebSocket-Version: 13\r\n\r\n", ip);
+    if (ws_full_write(fd, (const unsigned char *)req, strlen(req)) != 0) { close(fd); return -1; }
+    while (rl < sizeof(resp) - 1) {   /* read the handshake answer up to the blank line */
+        ssize_t r = recv(fd, resp + rl, 1, 0);
+        if (r <= 0) { close(fd); return -1; }
+        rl++;
+        resp[rl] = '\0';
+        if (rl >= 4 && !memcmp(resp + rl - 4, "\r\n\r\n", 4)) break;
+    }
+    if (!strstr(resp, " 101")) { close(fd); return -1; }
+    if (ws_send(fd, 1, "{\"lv\":true}", 11) != 0) { close(fd); return -1; }
+    while (wl_prev_left() > 0) {
+        unsigned char h[2], ext[8], *pl;
+        unsigned long long len;
+        int op;
+        if (ws_full_read(fd, h, 2) != 0) {
+            if (errno == EAGAIN || errno == EWOULDBLOCK) { ws_send(fd, 1, "{\"lv\":true}", 11); continue; }
+            break;
+        }
+        op = h[0] & 0x0f;
+        len = h[1] & 0x7f;
+        if (len == 126) { if (ws_full_read(fd, ext, 2) != 0) break; len = ((unsigned)ext[0] << 8) | ext[1]; }
+        else if (len == 127) {
+            int k;
+            if (ws_full_read(fd, ext, 8) != 0) break;
+            for (len = 0, k = 0; k < 8; k++) len = (len << 8) | ext[k];
+        }
+        if (len > 65536) break;
+        pl = malloc((size_t)len + 1);
+        if (len && ws_full_read(fd, pl, (size_t)len) != 0) { free(pl); break; }
+        if (op == 8) { free(pl); break; }
+        if (op == 9) ws_send(fd, 10, (const char *)pl, len <= 125 ? (size_t)len : 0);
+        if (op == 2 && len >= 2 && pl[0] == 'L') {
+            size_t start = pl[1] >= 2 ? 4 : 2, q, n = 0;   /* v2 (2D) carries width/height */
+            SB b;
+            sb_init(&b);
+            for (q = start; q + 2 < len && n < 2000; q += 3, n++) sb_addf(&b, "%02x%02x%02x", pl[q], pl[q + 1], pl[q + 2]);
+            if (n) { wl_prev_store(sb_take(&b)); got = 1; }
+            sb_free(&b);
+        }
+        free(pl);
+    }
+    ws_send(fd, 1, "{\"lv\":false}", 12);
+    ws_send(fd, 8, "", 0);
+    close(fd);
+    return got ? 0 : -1;
+}
+
+static char wl_prev_host[300];
+
+static void *wl_prev_thread(void *arg)
+{
+    char host[300];
+    (void)arg;
+    pthread_mutex_lock(&G);
+    snprintf(host, sizeof(host), "%s", wl_prev_host);
+    pthread_mutex_unlock(&G);
+    if (wl_prev_ws(host) != 0) {
+        /* fallback: HTTP /json/live (only in WLED builds with JSON live enabled) */
+        while (wl_prev_left() > 0) {
+            char err[120];
+            Json *lv = wa_get(host, "/json/live", 2, err, sizeof(err));
+            if (lv && lv->t == J_OBJ && jget(lv, "leds") && jget(lv, "leds")->t == J_ARR) {
+                const Json *a = jget(lv, "leds");
+                long long step = 1;
+                size_t k, rep, n = 0;
+                SB b;
+                if (jget(lv, "n")) jto_int(jget(lv, "n"), &step);
+                if (step < 1 || step > 64) step = 1;
+                sb_init(&b);
+                for (k = 0; k < a->len && n < 2000; k++) {
+                    const char *c = a->items[k]->t == J_STR ? a->items[k]->s : "000000";
+                    size_t l = strlen(c);
+                    const char *rgb = l >= 6 ? c + l - 6 : "000000";   /* WWRRGGBB -> RRGGBB */
+                    for (rep = 0; rep < (size_t)step && n < 2000; rep++, n++) sb_addn(&b, rgb, 6);
+                }
+                wl_prev_store(sb_take(&b));
+                sb_free(&b);
+            }
+            json_free(lv);
+            usleep(250 * 1000);
+        }
+    }
+    pthread_mutex_lock(&G);
+    free(wl_prev_hex);
+    wl_prev_hex = NULL;
+    pthread_mutex_unlock(&G);
+    wake_up();
+    return NULL;
+}
+
+static Json *wled_preview(const Json *data)
+{
+    char host[300], err[200], col[16];
+    long long fx = 0, bri_pc = 50, secs = 10;
+    int rr = 0, gg = 0, bb = 0, running;
+    Json *st, *segs, *seg, *cols, *c, *r;
+    wa_host(data, host, sizeof(host));
+    if (!host[0]) return wa_fail("nessun WLED scelto");
+    if (jget(data, "fx")) jto_int(jget(data, "fx"), &fx);
+    if (jget(data, "bri")) jto_int(jget(data, "bri"), &bri_pc);
+    if (jget(data, "seconds")) jto_int(jget(data, "seconds"), &secs);
+    py_str(jget(data, "color"), col, sizeof(col));
+    if (!is_color(col) || sscanf(col + 1, "%2x%2x%2x", &rr, &gg, &bb) != 3) return wa_fail("colore non valido");
+    if (fx < 0 || fx > 255) return wa_fail("effetto non valido");
+    bri_pc = bri_pc < 1 ? 1 : bri_pc > 100 ? 100 : bri_pc;
+    secs = secs < 3 ? 3 : secs > 60 ? 60 : secs;
+
+    pthread_mutex_lock(&G);
+    running = mono() < wl_prev_until;
+    wl_prev_until = mono() + (double)secs;   /* stop streaming first, so WLED leaves realtime */
+    snprintf(wl_prev_host, sizeof(wl_prev_host), "%s", host);
+    pthread_mutex_unlock(&G);
+    usleep(60 * 1000);
+
+    st = jobj();
+    jset(st, "live", jbool(0));       /* leave realtime mode now */
+    jset(st, "on", jbool(1));
+    jset(st, "bri", jint(bri_pc * 255 / 100));
+    jset(st, "transition", jint(0));
+    segs = jarr();
+    seg = jobj();
+    jset(seg, "id", jint(0));
+    jset(seg, "fx", jint(fx));
+    cols = jarr();
+    c = jarr(); jpush(c, jint(rr)); jpush(c, jint(gg)); jpush(c, jint(bb)); jpush(cols, c);
+    c = jarr(); jpush(c, jint(0)); jpush(c, jint(0)); jpush(c, jint(0)); jpush(cols, c);
+    c = jarr(); jpush(c, jint(0)); jpush(c, jint(0)); jpush(c, jint(0)); jpush(cols, c);
+    jset(seg, "col", cols);
+    jpush(segs, seg);
+    jset(st, "seg", segs);
+    if (wa_post(host, "/json/state", st, err, sizeof(err)) != 0) {
+        json_free(st);
+        pthread_mutex_lock(&G);
+        wl_prev_until = 0;
+        pthread_mutex_unlock(&G);
+        return wa_fail(err);
+    }
+    json_free(st);
+    if (!running) spawn(wl_prev_thread, NULL, 128 * 1024);
+    r = jobj();
+    jset(r, "ok", jbool(1));
+    jset(r, "seconds", jint(secs));
     return r;
 }
