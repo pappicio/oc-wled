@@ -21,17 +21,23 @@ static const char *const CE_STATES[CE_NSTATES] = {"idle",   "heating",   "ready"
                                                   "klipper_wait", "klipper_ok"};
 static const char *const CE_TARGETS[] = {"all", "x1", "y", "x2", "x1+x2", NULL};
 static const char *const CE_TYPES[] = {"solid", "gradient", "rainbow", "breathe", "flash",
-                                       "chase", "sparkle",  "fill",    "carriage", NULL};
+                                       "chase", "sparkle",  "fill",    "carriage",
+                                       "fire", "meteor", "scanner", "twinkle", "candle", "heartbeat",
+                                       "lightning", "waves", "plasma", "police", "theater", NULL};
 static const char *const CE_DRIVES[] = {"time", "progress", NULL};
 static const char *const CE_LINKS[] = {"same", "mirror", NULL};
 static const char *const CE_BLENDS[] = {"replace", "add", "multiply", NULL};
 static const char *const CE_AXES[] = {"x", "y", NULL};
-/* defaults per type: solid gradient rainbow breathe flash chase sparkle fill carriage */
-static const double CE_D_SPEED[9] = {0, 0, 0.15, 0, 0, 0.5, 1, 0, 0};
-static const double CE_D_WIDTH[9] = {6, 6, 6, 6, 6, 6, 6, 6, 10};
-static const double CE_D_PERIOD[9] = {0, 0, 0, 2, 0, 0, 0, 0, 0};
+/* defaults per type: solid gradient rainbow breathe flash chase sparkle fill carriage
+ *                    fire meteor scanner twinkle candle heartbeat lightning waves plasma police theater */
+#define CE_NTYPES 20
+static const double CE_D_SPEED[CE_NTYPES] = {0, 0, 0.15, 0, 0, 0.5, 1, 0, 0, 1, 0.4, 0.4, 0.5, 1, 0, 0, 0.3, 0.2, 0, 1};
+static const double CE_D_WIDTH[CE_NTYPES] = {6, 6, 6, 6, 6, 6, 6, 6, 10, 6, 12, 8, 6, 6, 6, 6, 6, 6, 6, 6};
+static const double CE_D_PERIOD[CE_NTYPES] = {0, 0, 0, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1.2, 0, 0, 0, 0, 0};
 
-enum { CT_SOLID, CT_GRADIENT, CT_RAINBOW, CT_BREATHE, CT_FLASH, CT_CHASE, CT_SPARKLE, CT_FILL, CT_CARRIAGE };
+enum { CT_SOLID, CT_GRADIENT, CT_RAINBOW, CT_BREATHE, CT_FLASH, CT_CHASE, CT_SPARKLE, CT_FILL, CT_CARRIAGE,
+       CT_FIRE, CT_METEOR, CT_SCANNER, CT_TWINKLE, CT_CANDLE, CT_HEARTBEAT, CT_LIGHTNING, CT_WAVES, CT_PLASMA,
+       CT_POLICE, CT_THEATER };
 
 static Json *CE[CE_NSTATES]; /* effect selected for each state (validated), or NULL = built-in behaviour */
 static Json *OV_CUSTOM;      /* effect under test (inline, from /api/test) */
@@ -140,7 +146,7 @@ static Json *ce_layer(const Json *L, int ln, char *err, size_t esz)
     if (!L || L->t != J_OBJ) { ce_fail(err, esz, ln, "object expected"); goto bad; }
     tj = jget(L, "type");
     if (!tj || tj->t != J_STR || (ti = ce_enum(CE_TYPES, tj->s)) < 0) {
-        ce_fail(err, esz, ln, "missing or unknown 'type' (solid, gradient, rainbow, breathe, flash, chase, sparkle, fill, carriage)");
+        ce_fail(err, esz, ln, "missing or unknown 'type' (solid, gradient, rainbow, breathe, flash, chase, sparkle, fill, carriage, fire, meteor, scanner, twinkle, candle, heartbeat, lightning, waves, plasma, police, theater)");
         goto bad;
     }
     jset(o, "type", jstr(CE_TYPES[ti]));
@@ -358,6 +364,11 @@ static Px CE_PX[CE_SCRATCH];
 static double ce_cpos[CE_MAX_LAYERS][2];
 static int ce_chas[CE_MAX_LAYERS][2];
 
+static unsigned char ce_heat[CE_MAX_LAYERS][2][CE_SCRATCH]; /* fire: heat per pixel */
+static double ce_heat_acc[CE_MAX_LAYERS][2];
+static unsigned ce_rng = 0x2545F491U;
+static unsigned ce_rand8(void) { ce_rng ^= ce_rng << 13; ce_rng ^= ce_rng >> 17; ce_rng ^= ce_rng << 5; return ce_rng & 255; }
+
 static double ce_tri(double x)
 {
     x -= floor(x);
@@ -377,6 +388,15 @@ static unsigned ce_h32(unsigned x)
 static double ce_rnd(unsigned i, unsigned slot, unsigned salt)
 {
     return ce_h32(ce_h32(i + 0x9e3779b9U) ^ (slot * 2654435761U) ^ salt) / 4294967296.0;
+}
+
+/* smooth value noise in time, per index (0..1) */
+static double ce_noise(unsigned i, double t, unsigned salt)
+{
+    double f = floor(t), u = t - f;
+    double a = ce_rnd(i, (unsigned)(long long)f, salt), b = ce_rnd(i, (unsigned)((long long)f + 1), salt);
+    u = u * u * (3.0 - 2.0 * u);
+    return a + (b - a) * u;
 }
 
 /* progress of the state, if it has one */
@@ -496,6 +516,131 @@ static int ce_render_layer(const Json *L, const CCtx *x, int cnt, int li, int su
         double lit = ce_phase(L, x) * cnt;
         for (i = 0; i < cnt; i++)
             CE_PX[i] = (Px){scalec(gradient(stops, ns, (i + 0.5) / cnt), bri), clamp01(lit - i)};
+        break;
+    }
+    case CT_FIRE: {   /* heat simulation: sparks at the start, heat rises and cools */
+        double steps;
+        int k, spark = (int)(gn(L, "density") * 2.55), cool = 30 + (int)(gn(L, "floor") * 1.5);
+        unsigned char *h = ce_heat[li][sub & 1];
+        if (cnt > CE_SCRATCH) cnt = CE_SCRATCH;
+        ce_heat_acc[li][sub & 1] += (dt > 0 && dt < 0.5 ? dt : 0.02) * 50.0 * (gn(L, "speed") > 0 ? gn(L, "speed") : 1.0);
+        steps = floor(ce_heat_acc[li][sub & 1]);
+        ce_heat_acc[li][sub & 1] -= steps;
+        if (steps > 6) steps = 6;
+        while (steps-- > 0) {
+            int c2 = (cool * 10) / (cnt > 0 ? cnt : 1) + 2;
+            for (k = 0; k < cnt; k++) { int v = h[k] - (int)(ce_rand8() % (unsigned)c2); h[k] = (unsigned char)(v < 0 ? 0 : v); }
+            for (k = cnt - 1; k >= 2; k--) h[k] = (unsigned char)((h[k - 1] + h[k - 2] + h[k - 2]) / 3);
+            if ((int)ce_rand8() < spark) {
+                int y = (int)(ce_rand8() % (unsigned)(cnt < 7 ? (cnt > 0 ? cnt : 1) : 7)), v = h[y] + 160 + (int)(ce_rand8() % 96);
+                h[y] = (unsigned char)(v > 255 ? 255 : v);
+            }
+        }
+        for (i = 0; i < cnt; i++) {
+            double t = h[i] / 255.0;
+            CE_PX[i] = (Px){scalec(gradient(stops, ns, t), bri), t < 0.02 ? 0.0 : 1.0};
+        }
+        break;
+    }
+    case CT_METEOR: {   /* bright head with a flickering, fading tail */
+        double ph = ce_phase(L, x), pos = gb(L, "bounce") ? ce_tri(ph) * (cnt - 1 > 0 ? cnt - 1 : 0) : ph * cnt;
+        int dir = gb(L, "bounce") ? (fmod(ph, 1.0) < 0.5 ? 1 : -1) : 1;
+        for (i = 0; i < cnt; i++) {
+            double d = (pos - i) * dir;
+            if (!gb(L, "bounce") && d < 0) d += cnt;
+            if (d >= 0 && d <= width) {
+                double k = pow(1.0 - d / width, 1.6) * (d < 1.0 ? 1.0 : 0.55 + 0.45 * ce_noise((unsigned)i, x->now * 9.0, 0x3c6ef372U));
+                CE_PX[i] = (Px){scalec(gradient(stops, ns, d / width), bri), k};
+            }
+        }
+        break;
+    }
+    case CT_SCANNER: {   /* bouncing eye with a trail (one or two eyes) */
+        double ph = ce_phase(L, x), pos = ce_tri(ph) * (cnt - 1 > 0 ? cnt - 1 : 0);
+        int dir = fmod(ph, 1.0) < 0.5 ? 1 : -1, eyes = (int)gn(L, "count") >= 2 ? 2 : 1, e;
+        for (e = 0; e < eyes; e++) {
+            double p = e ? (cnt - 1) - pos : pos;
+            int dd = e ? -dir : dir;
+            for (i = 0; i < cnt; i++) {
+                double d = (p - i) * dd, k;
+                if (d < -0.5 || d > width) continue;
+                k = d < 0.5 ? 1.0 : exp(-3.0 * d / width);
+                if (k > CE_PX[i].a) CE_PX[i] = (Px){scalec(gradient(stops, ns, clamp01(d / width)), bri), k};
+            }
+        }
+        break;
+    }
+    case CT_TWINKLE: {   /* pixels softly fade in and out at random */
+        double dens = gn(L, "density") / 100.0, sp = gn(L, "speed") > 0 ? gn(L, "speed") : 0.5;
+        for (i = 0; i < cnt; i++) {
+            double rate = sp * (0.6 + 0.8 * ce_rnd((unsigned)i, 7, 0x85ebca6bU)), t = x->now * rate + ce_rnd((unsigned)i, 3, 0xc2b2ae35U) * 7.0;
+            double cyc = floor(t), fr = t - cyc;
+            unsigned c = (unsigned)(long long)cyc;
+            if (ce_rnd((unsigned)i, c, 0x27d4eb2fU) < dens) {
+                double lv = sin(M_PI * fr);
+                CE_PX[i] = (Px){scalec(gradient(stops, ns, ce_rnd((unsigned)i, c, 0x165667b1U)), bri), lv * lv};
+            }
+        }
+        break;
+    }
+    case CT_CANDLE: {   /* warm flicker, a little different on every pixel */
+        double sp = gn(L, "speed") > 0 ? gn(L, "speed") : 1.0, g = 0.65 * ce_noise(0, x->now * 3.0 * sp, 0x9e3779b1U) + 0.35 * ce_noise(1, x->now * 11.0 * sp, 0x7f4a7c15U);
+        double fl = gn(L, "floor") / 100.0;
+        for (i = 0; i < cnt; i++) {
+            double l = g * (0.85 + 0.15 * ce_noise((unsigned)i + 9, x->now * 5.0 * sp, 0x94d049bbU));
+            CE_PX[i] = (Px){scalec(color, fl + (1.0 - fl) * l), 1.0};
+        }
+        break;
+    }
+    case CT_HEARTBEAT: {   /* "lub-dub" double pulse */
+        double per = gn(L, "period_s") > 0.2 ? gn(L, "period_s") : 1.2, t = fmod(x->now / per, 1.0), fl = gn(L, "floor") / 100.0;
+        double p1 = exp(-pow((t - 0.06) / 0.045, 2)), p2 = 0.75 * exp(-pow((t - 0.26) / 0.06, 2)), l = p1 > p2 ? p1 : p2;
+        for (i = 0; i < cnt; i++) CE_PX[i] = (Px){scalec(color, fl + (1.0 - fl) * l), 1.0};
+        break;
+    }
+    case CT_LIGHTNING: {   /* random bursts of short flashes on a part of the strip */
+        double rate = 6.0, sl = floor(x->now * rate), fr = x->now * rate - sl, dens = gn(L, "density") / 100.0;
+        unsigned slot = (unsigned)(long long)sl;
+        if (ce_rnd(0, slot, 0xa511e9b3U) < dens * 0.35) {
+            int a = (int)(ce_rnd(1, slot, 0x63d83595U) * cnt), len = (int)(cnt * (0.25 + 0.75 * ce_rnd(2, slot, 0x2c1b3c6dU)));
+            double k = (0.5 + 0.5 * ce_rnd(3, slot, 0x297a2d39U)) * exp(-fr * 5.0) * (fr < 0.45 || fr > 0.6 ? 1.0 : 0.2);
+            for (i = 0; i < len; i++) CE_PX[(a + i) % (cnt > 0 ? cnt : 1)] = (Px){color, k};
+        }
+        break;
+    }
+    case CT_WAVES: {   /* moving sine waves of light */
+        double sc = gn(L, "scale"), sp = gn(L, "speed");
+        for (i = 0; i < cnt; i++) {
+            double w = 0.5 + 0.5 * sin(2.0 * M_PI * ((double)i / (cnt > 0 ? cnt : 1) * sc - x->now * sp));
+            CE_PX[i] = (Px){scalec(gradient(stops, ns, (i + 0.5) / cnt), bri), w * w};
+        }
+        break;
+    }
+    case CT_PLASMA: {   /* overlapping sines mapped on the colours */
+        double sc = gn(L, "scale"), sp = gn(L, "speed") * 2.0 * M_PI;
+        for (i = 0; i < cnt; i++) {
+            double u = (double)i / (cnt > 0 ? cnt : 1) * sc * 2.0 * M_PI;
+            double v = sin(u * 1.0 + x->now * sp) + sin(u * 1.7 - x->now * sp * 0.6) + sin(u * 0.6 + x->now * sp * 1.3 + 1.0);
+            CE_PX[i] = (Px){scalec(gradient(stops, ns, (v + 3.0) / 6.0), bri), 1.0};
+        }
+        break;
+    }
+    case CT_POLICE: {   /* two halves, double strobe each, alternating */
+        double t = fmod(x->now * gn(L, "hz") * 0.5, 1.0);
+        int a = (t < 0.08) || (t >= 0.16 && t < 0.24), b = (t >= 0.5 && t < 0.58) || (t >= 0.66 && t < 0.74);
+        C3 c1 = scalec(stops[0], bri), c2 = scalec(stops[ns > 1 ? 1 : 0], bri);
+        for (i = 0; i < cnt; i++) {
+            int first = i < cnt / 2;
+            CE_PX[i] = (Px){first ? c1 : c2, (first ? a : b) ? 1.0 : 0.0};
+        }
+        break;
+    }
+    case CT_THEATER: {   /* every Nth pixel lit, marching */
+        int gap = (int)gn(L, "count"), off;
+        if (gap < 2) gap = 3;
+        off = (int)fmod(floor(x->now * gn(L, "speed") * 8.0), (double)gap);
+        for (i = 0; i < cnt; i++)
+            if ((i + off) % gap == 0) CE_PX[i] = (Px){scalec(gradient(stops, ns, (i + 0.5) / cnt), bri), 1.0};
         break;
     }
     case CT_CARRIAGE: {

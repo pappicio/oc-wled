@@ -1,0 +1,18 @@
+{
+  "format": "oc-wled-effect/1",
+  "name": "Onde marine",
+  "author": "OpenCreator",
+  "description": "Onde blu e turchesi che scorrono.",
+  "duration_s": 8,
+  "layers": [
+    {
+      "type": "waves",
+      "colors": [
+        "#0040ff",
+        "#00e5ff"
+      ],
+      "scale": 3,
+      "speed": 0.3
+    }
+  ]
+}

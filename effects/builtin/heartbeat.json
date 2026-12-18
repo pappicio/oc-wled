@@ -1,0 +1,15 @@
+{
+  "format": "oc-wled-effect/1",
+  "name": "Battito",
+  "author": "OpenCreator",
+  "description": "Doppio battito rosso.",
+  "duration_s": 4,
+  "layers": [
+    {
+      "type": "heartbeat",
+      "color": "#ff0000",
+      "period_s": 1.2,
+      "floor": 5
+    }
+  ]
+}

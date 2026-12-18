@@ -1,0 +1,19 @@
+{
+  "format": "oc-wled-effect/1",
+  "name": "Scanner doppio",
+  "author": "OpenCreator",
+  "description": "Due occhi che si incrociano.",
+  "duration_s": 6,
+  "layers": [
+    {
+      "type": "scanner",
+      "colors": [
+        "#00e5ff",
+        "#002a40"
+      ],
+      "speed": 0.35,
+      "width": 7,
+      "count": 2
+    }
+  ]
+}

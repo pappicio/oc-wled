@@ -1,0 +1,20 @@
+{
+  "format": "oc-wled-effect/1",
+  "name": "Fuoco",
+  "author": "OpenCreator",
+  "description": "Fiamme che salgono lungo la strip.",
+  "duration_s": 8,
+  "layers": [
+    {
+      "type": "fire",
+      "colors": [
+        "#000000",
+        "#ff2000",
+        "#ffa000",
+        "#ffffcc"
+      ],
+      "speed": 1,
+      "density": 50
+    }
+  ]
+}

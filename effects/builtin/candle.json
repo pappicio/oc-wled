@@ -1,0 +1,15 @@
+{
+  "format": "oc-wled-effect/1",
+  "name": "Candela",
+  "author": "OpenCreator",
+  "description": "Luce calda che tremola come una fiamma.",
+  "duration_s": 8,
+  "layers": [
+    {
+      "type": "candle",
+      "color": "#ff9329",
+      "speed": 1,
+      "floor": 15
+    }
+  ]
+}

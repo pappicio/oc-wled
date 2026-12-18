@@ -1,0 +1,19 @@
+{
+  "format": "oc-wled-effect/1",
+  "name": "Meteora",
+  "author": "OpenCreator",
+  "description": "Una scia luminosa che sfuma e tremola.",
+  "duration_s": 6,
+  "layers": [
+    {
+      "type": "meteor",
+      "colors": [
+        "#ffffff",
+        "#6aa0ff",
+        "#002060"
+      ],
+      "speed": 0.4,
+      "width": 14
+    }
+  ]
+}

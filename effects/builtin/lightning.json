@@ -1,0 +1,19 @@
+{
+  "format": "oc-wled-effect/1",
+  "name": "Temporale",
+  "author": "OpenCreator",
+  "description": "Fulmini casuali su cielo scuro.",
+  "duration_s": 8,
+  "layers": [
+    {
+      "type": "solid",
+      "color": "#050a1a"
+    },
+    {
+      "type": "lightning",
+      "color": "#e8f0ff",
+      "density": 40,
+      "blend": "add"
+    }
+  ]
+}

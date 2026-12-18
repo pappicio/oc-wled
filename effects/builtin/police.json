@@ -1,0 +1,17 @@
+{
+  "format": "oc-wled-effect/1",
+  "name": "Polizia",
+  "author": "OpenCreator",
+  "description": "Lampeggi rosso e blu alternati.",
+  "duration_s": 4,
+  "layers": [
+    {
+      "type": "police",
+      "colors": [
+        "#ff0000",
+        "#0000ff"
+      ],
+      "hz": 1
+    }
+  ]
+}

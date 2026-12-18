@@ -1,0 +1,22 @@
+{
+  "format": "oc-wled-effect/1",
+  "name": "Plasma",
+  "author": "OpenCreator",
+  "description": "Colori che si mescolano in movimento.",
+  "duration_s": 8,
+  "layers": [
+    {
+      "type": "plasma",
+      "colors": [
+        "#ff0000",
+        "#ffff00",
+        "#00ff00",
+        "#00ffff",
+        "#0000ff",
+        "#ff00ff"
+      ],
+      "scale": 1.5,
+      "speed": 0.2
+    }
+  ]
+}

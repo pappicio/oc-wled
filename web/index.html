@@ -638,6 +638,8 @@ const FXT = {
     "l.bounce": "Avanti e indietro", "l.axis": "Asse",
     "ty.solid": "Colore fisso", "ty.gradient": "Gradiente", "ty.rainbow": "Arcobaleno", "ty.breathe": "Respiro", "ty.flash": "Lampeggio", "ty.chase": "Inseguimento",
     "ty.sparkle": "Scintille", "ty.fill": "Riempimento (termometro)", "ty.carriage": "Riflesso sul carrello",
+    "ty.fire": "Fuoco", "ty.meteor": "Meteora", "ty.scanner": "Scanner (KITT)", "ty.twinkle": "Scintillio", "ty.candle": "Candela", "ty.heartbeat": "Battito",
+    "ty.lightning": "Fulmini", "ty.waves": "Onde", "ty.plasma": "Plasma", "ty.police": "Polizia", "ty.theater": "Teatro (luci a passo)",
     "tg.all": "Tutta la strip", "tg.x1": "X1", "tg.y": "Y", "tg.x2": "X2", "tg.x1+x2": "X1 + X2",
     "dr.time": "Tempo", "dr.progress": "Progresso dello stato", "lk.same": "Di pari passo (stesso verso fisico)", "lk.mirror": "Specchiati (versi opposti)",
     "bl.replace": "Sostituisci", "bl.add": "Somma luce", "bl.multiply": "Moltiplica (maschera)", "ax.x": "X", "ax.y": "Y",
@@ -664,6 +666,8 @@ const FXT = {
     "l.bounce": "Back and forth", "l.axis": "Axis",
     "ty.solid": "Solid colour", "ty.gradient": "Gradient", "ty.rainbow": "Rainbow", "ty.breathe": "Breathe", "ty.flash": "Flash", "ty.chase": "Chase",
     "ty.sparkle": "Sparkle", "ty.fill": "Fill (thermometer)", "ty.carriage": "Glow on the carriage",
+    "ty.fire": "Fire", "ty.meteor": "Meteor", "ty.scanner": "Scanner (KITT)", "ty.twinkle": "Twinkle", "ty.candle": "Candle", "ty.heartbeat": "Heartbeat",
+    "ty.lightning": "Lightning", "ty.waves": "Waves", "ty.plasma": "Plasma", "ty.police": "Police", "ty.theater": "Theater chase",
     "tg.all": "Whole strip", "tg.x1": "X1", "tg.y": "Y", "tg.x2": "X2", "tg.x1+x2": "X1 + X2",
     "dr.time": "Time", "dr.progress": "State progress", "lk.same": "In step (same physical direction)", "lk.mirror": "Mirrored (opposite directions)",
     "bl.replace": "Replace", "bl.add": "Add light", "bl.multiply": "Multiply (mask)", "ax.x": "X", "ax.y": "Y",
@@ -677,20 +681,31 @@ const ft = (k, vars) => {
   if (vars) for (const x in vars) v = v.replace("{" + x + "}", vars[x]);
   return v;
 };
-const FX_TYPES = ["solid", "gradient", "rainbow", "breathe", "flash", "chase", "sparkle", "fill", "carriage"];
+const FX_TYPES = ["solid", "gradient", "rainbow", "breathe", "flash", "chase", "sparkle", "fill", "carriage", "fire", "meteor", "scanner", "twinkle", "candle", "heartbeat", "lightning", "waves", "plasma", "police", "theater"];
 const FX_TARGETS = ["all", "x1", "y", "x2", "x1+x2"], FX_BLENDS = ["replace", "add", "multiply"], FX_DRIVES = ["time", "progress"], FX_LINKS = ["same", "mirror"];
 const FX_PARAMS = {
   solid: ["color"], gradient: ["colors", "scale", "speed"], rainbow: ["scale", "speed"], breathe: ["color", "period_s", "floor", "drive"],
   flash: ["color", "hz", "duty"], chase: ["colors", "speed", "width", "count", "bounce", "drive"], sparkle: ["colors", "density", "speed"],
-  fill: ["colors", "drive"], carriage: ["color", "width", "axis"]
+  fill: ["colors", "drive"], carriage: ["color", "width", "axis"],
+  fire: ["colors", "speed", "density"], meteor: ["colors", "speed", "width", "bounce", "drive"], scanner: ["colors", "speed", "width", "count", "drive"],
+  twinkle: ["colors", "density", "speed"], candle: ["color", "speed", "floor"], heartbeat: ["color", "period_s", "floor"],
+  lightning: ["color", "density"], waves: ["colors", "scale", "speed"], plasma: ["colors", "scale", "speed"],
+  police: ["colors", "hz"], theater: ["colors", "count", "speed"]
+};
+const FX_TDEF = {
+  fire: {colors: ["#000000", "#ff2000", "#ffa000", "#ffffcc"], density: 50}, meteor: {width: 12}, scanner: {width: 8, colors: ["#ff0000", "#300000"]},
+  twinkle: {density: 30, colors: ["#ffffff", "#ffd080", "#80c0ff"]}, candle: {color: "#ff9329", floor: 15}, heartbeat: {color: "#ff0000", floor: 5, period_s: 1.2},
+  lightning: {density: 40}, waves: {scale: 3}, plasma: {scale: 1.5, colors: ["#ff0000", "#ffff00", "#00ff00", "#00ffff", "#0000ff", "#ff00ff"]},
+  police: {hz: 1}, theater: {count: 3}
 };
 const FX_NUM = {scale: [0.1, 20, 0.1], speed: [0, 10, 0.05], period_s: [0, 60, 0.1], floor: [0, 100, 1], hz: [0.1, 20, 0.1], duty: [1, 99, 1], width: [1, 200, 1], count: [1, 16, 1], density: [1, 100, 1]};
 let effects = [], testStates = [], fx = null, fxMsg = null, fxJson = null, fxTestState = "complete", fxLive = true, fxLiveT = null;
 
 function layerDef(type) {
   return {type, target: "all", drive: type === "fill" ? "progress" : "time", link: "same", blend: "replace", axis: "x", opacity: 100, brightness: 100,
-    speed: ({rainbow: 0.15, chase: 0.5, sparkle: 1})[type] ?? 0, width: type === "carriage" ? 10 : 6, scale: 1, period_s: type === "breathe" ? 2 : 0,
-    hz: 2.5, duty: 50, density: 15, floor: 15, count: 1, reverse: false, bounce: false, color: "#ffffff", colors: ["#ff0000", "#0000ff"]};
+    speed: ({rainbow: 0.15, chase: 0.5, sparkle: 1, fire: 1, meteor: 0.4, scanner: 0.4, twinkle: 0.5, candle: 1, waves: 0.3, plasma: 0.2, theater: 1})[type] ?? 0, width: type === "carriage" ? 10 : 6, scale: 1, period_s: type === "breathe" ? 2 : 0,
+    hz: 2.5, duty: 50, density: 15, floor: 15, count: 1, reverse: false, bounce: false, color: "#ffffff", colors: ["#ff0000", "#0000ff"],
+    ...(FX_TDEF[type] ? clone(FX_TDEF[type]) : {})};
 }
 function fxNorm(raw) {
   const f = Object.assign({format: "oc-wled-effect/1", name: "", author: "", description: "", duration_s: 6}, raw || {});

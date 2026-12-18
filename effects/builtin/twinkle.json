@@ -1,0 +1,24 @@
+{
+  "format": "oc-wled-effect/1",
+  "name": "Cielo stellato",
+  "author": "OpenCreator",
+  "description": "Punti che si accendono e spengono piano.",
+  "duration_s": 8,
+  "layers": [
+    {
+      "type": "solid",
+      "color": "#000814"
+    },
+    {
+      "type": "twinkle",
+      "colors": [
+        "#ffffff",
+        "#ffd080",
+        "#80c0ff"
+      ],
+      "density": 30,
+      "speed": 0.5,
+      "blend": "add"
+    }
+  ]
+}
