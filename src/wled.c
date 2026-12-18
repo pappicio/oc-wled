@@ -1549,7 +1549,14 @@ static Json *link_fetch_info(Link *l, const char *host, int timeout, char *err, 
     return j;
 }
 
+static int link_post_path(Link *l, const char *host, const char *path, const char *json_body, char *err, size_t esz);
+
 static int link_post_state(Link *l, const char *host, const char *json_body, char *err, size_t esz)
+{
+    return link_post_path(l, host, "/json/state", json_body, err, esz);
+}
+
+static int link_post_path(Link *l, const char *host, const char *path, const char *json_body, char *err, size_t esz)
 {
     char ip[64];
     int v6, ok;
@@ -1560,7 +1567,7 @@ static int link_post_state(Link *l, const char *host, const char *json_body, cha
         return -1;
     }
     sb_init(&u);
-    link_url(ip, v6, "/json/state", &u);
+    link_url(ip, v6, path, &u);
     ok = http_request("POST", u.p, "Content-Type: application/json\r\n", json_body, strlen(json_body), 3, 65536, &r);
     if (ok != 0) snprintf(err, esz, "%s", r.err);
     else if (r.status < 200 || r.status >= 300) { snprintf(err, esz, "HTTP Error %d", r.status); ok = -1; }
@@ -1605,6 +1612,7 @@ static int link_send(Link *l, const char *host, int port, const Frame *f, int of
 static int manual_off, info_ok, desired_power = 1, applied_power = -1, applied_master = -1;
 static Json *winfo;
 static double last_info, last_send;
+static char boot_pushed[300];
 static unsigned char *last_payload;
 static size_t last_len;
 static Status moon_status;
@@ -1846,6 +1854,7 @@ static void *control_loop(void *arg)
                     if (cnt) py_str(cnt, cs, sizeof(cs)); else snprintf(cs, sizeof(cs), "None");
                     wlog("WLED connected: %s (%s LEDs)", nm, cs);
                     applied_power = applied_master = -1;
+                    boot_pushed[0] = 0;
                 }
                 info_ok = 1;
                 if (jtruthy(cnt)) jnum(cnt, &c);
@@ -1861,6 +1870,35 @@ static void *control_loop(void *arg)
         pthread_mutex_lock(&G);
         power = desired_power;
         pthread_mutex_unlock(&G);
+        if (!strcmp(gs(jget(CFG, "wled"), "device"), "opencreatorled")) {
+            char cb[300];
+            pthread_mutex_lock(&G);
+            {
+                const Json *w = jget(CFG, "wled");
+                long lc = (long)gn(w, "led_count");
+                int bri = (int)(gn(w, "boot_brightness") * 255.0 / 100.0 + 0.5);
+                const char *col = gs(w, "boot_color");
+                if (bri < 0) bri = 0;
+                if (bri > 255) bri = 255;
+                if (!is_color(col)) col = "#ffffff";
+                snprintf(cb, sizeof(cb), "{\"leds\":%ld,\"boot\":{\"fx\":\"%s\",\"color\":\"%s\",\"bri\":%d}}", lc,
+                         gs(w, "boot_effect"), col + 1, bri);
+            }
+            pthread_mutex_unlock(&G);
+            if (strcmp(cb, boot_pushed) != 0) {
+                char bad[100];
+                if (!strstr(cb, "\"leds\":0,")) {
+                    if (link_post_path(&LINK, host, "/api/config", cb, bad, sizeof(bad)) == 0) snprintf(boot_pushed, sizeof(boot_pushed), "%s", cb);
+                    else wlog("OpenCreatorLED config push failed: %s", bad);
+                } else {   /* led_count 0 = automatico: non toccare il numero LED del dispositivo */
+                    char *q = strstr(cb, "\"leds\":0,");
+                    char cb2[300];
+                    snprintf(cb2, sizeof(cb2), "{%s", q + 9);
+                    if (link_post_path(&LINK, host, "/api/config", cb2, bad, sizeof(bad)) == 0) snprintf(boot_pushed, sizeof(boot_pushed), "%s", cb);
+                    else wlog("OpenCreatorLED config push failed: %s", bad);
+                }
+            }
+        }
         if (power != applied_power || (power && master != applied_master)) {
             char body[100];
             if (power) snprintf(body, sizeof(body), "{\"on\": true, \"bri\": %d, \"lor\": 0}", master);
