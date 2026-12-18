@@ -211,12 +211,14 @@ static int in_list(const char *where, const char *const *tbl, size_t cnt, size_t
 }
 
 static const char *CH_KEYS[] = {"language", "states.heating.mode", "states.printing.effect", "states.printing.axis",
-                                "states.complete.effect"};
+                                "states.complete.effect", "states.klipper_wait.effect", "states.klipper_ok.effect"};
 static const char *CH_VALS[][5] = {{"auto", "it", "en", NULL},
                                    {"fill", "fade", NULL},
                                    {"carriage", "progress", "carriage_progress", "solid", NULL},
                                    {"x", "y", NULL},
-                                   {"rainbow", "pulse", "solid", NULL}};
+                                   {"rainbow", "pulse", "solid", NULL},
+                                   {"breathe", "solid", "rainbow", NULL},
+                                   {"solid", "pulse", "flash", "rainbow", NULL}};
 static const char *CL_KEYS[] = {"states.heating.gradient", "states.heating.bed_gradient", "states.printing.tool_colors"};
 static const int CL_LO[] = {2, 2, 4}, CL_HI[] = {6, 6, 4};
 
@@ -258,7 +260,7 @@ static Json *sanitize(const Json *raw, const Json *def, const char *path)
                 arr->len--;
             }
             jset(out, key, arr);
-        } else if (in_list(where, CH_KEYS, 5, &ix)) {
+        } else if (in_list(where, CH_KEYS, 7, &ix)) {
             int ok = 0, q;
             if (val->t == J_STR)
                 for (q = 0; CH_VALS[ix][q]; q++)
@@ -599,10 +601,14 @@ static struct {
     Frame out;
     int has_idle_since;
     double idle_since;
+    int kl_ready;              /* Klipper was ready at the last decision */
+    double kl_wait_since;      /* when we started waiting for Klipper */
+    double kl_ok_until;        /* "Klipper connected" effect visible until */
 } E;
 
 static const char *TEST_STATES[] = {"idle", "heating", "heating_bed", "ready", "printing",
-                                    "paused", "complete", "cancelled", "cooldown", "error"};
+                                    "paused", "complete", "cancelled", "cooldown", "error",
+                                    "klipper_wait", "klipper_ok"};
 
 static int engine_n(void)
 {
@@ -749,9 +755,30 @@ static void decide(double now, char *state, Info *info)
         snprintf(info->motion, sizeof(info->motion), "%s", E.ov.motion);
         return;
     }
-    if (!s->connected) { snprintf(state, 16, "idle"); return; }
+    {   /* Klipper link: waiting while Moonraker/Klipper is not ready, short "connected" effect when it gets ready */
+        int ready = s->connected && (!strcmp(s->klippy, "ready") || !strcmp(s->klippy, "shutdown") ||
+                                     !strcmp(s->klippy, "error"));
+        if (!ready) {
+            if (E.kl_ready || E.kl_wait_since <= 0) E.kl_wait_since = now;
+            E.kl_ready = 0;
+            E.kl_ok_until = 0;
+            snprintf(state, 16, "%s", state_enabled("klipper_wait") ? "klipper_wait" : "idle");
+            return;
+        }
+        if (!E.kl_ready) {
+            /* only after a real wait (not a plugin restart with Klipper already up) */
+            if (E.kl_wait_since > 0 && now - E.kl_wait_since >= 3.0 && !strcmp(s->klippy, "ready"))
+                E.kl_ok_until = now + gn(cfg_sec("states.klipper_ok"), "duration_s");
+            E.kl_ready = 1;
+        }
+    }
     if (!strcmp(s->klippy, "shutdown") || !strcmp(s->klippy, "error")) { snprintf(state, 16, "error"); return; }
     ps = s->print_state;
+    if (now < E.kl_ok_until && state_enabled("klipper_ok") && strcmp(ps, "printing") && strcmp(ps, "paused")) {
+        snprintf(state, 16, "klipper_ok");
+        info->p = 1.0 - (E.kl_ok_until - now) / (gn(cfg_sec("states.klipper_ok"), "duration_s") > 0 ? gn(cfg_sec("states.klipper_ok"), "duration_s") : 1.0);
+        return;
+    }
     if (!E.has_prev || strcmp(ps, E.prev_ps) != 0) {
         if (!strcmp(ps, "complete") || !strcmp(ps, "cancelled")) {
             char path[64];
@@ -1018,6 +1045,23 @@ static Frame draw_effect(const char *state, const Info *info, double now, double
     if (!strcmp(state, "error")) {
         st = jget(states, "error");
         return fx_breathe(n, hexc(gs(st, "color")), level_of(st), now, 1.5);
+    }
+    if (!strcmp(state, "klipper_wait")) {
+        const char *eff;
+        st = jget(states, "klipper_wait");
+        eff = gs(st, "effect");
+        if (!strcmp(eff, "rainbow")) return fx_rainbow(n, now, level_of(st));
+        if (!strcmp(eff, "solid")) return fx_solid(n, hexc(gs(st, "color")), level_of(st));
+        return fx_breathe(n, hexc(gs(st, "color")), level_of(st), now, gn(st, "period_s"));
+    }
+    if (!strcmp(state, "klipper_ok")) {
+        const char *eff;
+        st = jget(states, "klipper_ok");
+        eff = gs(st, "effect");
+        if (!strcmp(eff, "rainbow")) return fx_rainbow(n, now, level_of(st));
+        if (!strcmp(eff, "pulse")) return fx_breathe(n, hexc(gs(st, "color")), level_of(st), now, 1.0);
+        if (!strcmp(eff, "flash")) return fx_flash(n, hexc(gs(st, "color")), level_of(st), now);
+        return fx_solid(n, hexc(gs(st, "color")), level_of(st));
     }
     st = jget(states, "idle");
     if (!strcmp(gs(jget(states, "printing"), "effect"), "carriage") && E.status.connected && homed_xy(&E.status))
@@ -1612,7 +1656,6 @@ static int link_send(Link *l, const char *host, int port, const Frame *f, int of
 static int manual_off, info_ok, desired_power = 1, applied_power = -1, applied_master = -1;
 static Json *winfo;
 static double last_info, last_send;
-static char boot_pushed[300];
 static unsigned char *last_payload;
 static size_t last_len;
 static Status moon_status;
@@ -1854,7 +1897,6 @@ static void *control_loop(void *arg)
                     if (cnt) py_str(cnt, cs, sizeof(cs)); else snprintf(cs, sizeof(cs), "None");
                     wlog("WLED connected: %s (%s LEDs)", nm, cs);
                     applied_power = applied_master = -1;
-                    boot_pushed[0] = 0;
                 }
                 info_ok = 1;
                 if (jtruthy(cnt)) jnum(cnt, &c);
@@ -1870,35 +1912,6 @@ static void *control_loop(void *arg)
         pthread_mutex_lock(&G);
         power = desired_power;
         pthread_mutex_unlock(&G);
-        if (!strcmp(gs(jget(CFG, "wled"), "device"), "opencreatorled")) {
-            char cb[300];
-            pthread_mutex_lock(&G);
-            {
-                const Json *w = jget(CFG, "wled");
-                long lc = (long)gn(w, "led_count");
-                int bri = (int)(gn(w, "boot_brightness") * 255.0 / 100.0 + 0.5);
-                const char *col = gs(w, "boot_color");
-                if (bri < 0) bri = 0;
-                if (bri > 255) bri = 255;
-                if (!is_color(col)) col = "#ffffff";
-                snprintf(cb, sizeof(cb), "{\"leds\":%ld,\"boot\":{\"fx\":\"%s\",\"color\":\"%s\",\"bri\":%d}}", lc,
-                         gs(w, "boot_effect"), col + 1, bri);
-            }
-            pthread_mutex_unlock(&G);
-            if (strcmp(cb, boot_pushed) != 0) {
-                char bad[100];
-                if (!strstr(cb, "\"leds\":0,")) {
-                    if (link_post_path(&LINK, host, "/api/config", cb, bad, sizeof(bad)) == 0) snprintf(boot_pushed, sizeof(boot_pushed), "%s", cb);
-                    else wlog("OpenCreatorLED config push failed: %s", bad);
-                } else {   /* led_count 0 = automatico: non toccare il numero LED del dispositivo */
-                    char *q = strstr(cb, "\"leds\":0,");
-                    char cb2[300];
-                    snprintf(cb2, sizeof(cb2), "{%s", q + 9);
-                    if (link_post_path(&LINK, host, "/api/config", cb2, bad, sizeof(bad)) == 0) snprintf(boot_pushed, sizeof(boot_pushed), "%s", cb);
-                    else wlog("OpenCreatorLED config push failed: %s", bad);
-                }
-            }
-        }
         if (power != applied_power || (power && master != applied_master)) {
             char body[100];
             if (power) snprintf(body, sizeof(body), "{\"on\": true, \"bri\": %d, \"lor\": 0}", master);
@@ -2162,6 +2175,8 @@ static const char *reason(int c)
     }
 }
 
+#include "wled_admin.inc"
+
 static void send_raw(Req *rq, int code, const char *ctype, const char *body, size_t len)
 {
     char head[300];
@@ -2341,6 +2356,14 @@ static void handle_post(Req *rq)
         api_effects_save(rq, data);
     } else if (!strcmp(path, "/api/effects/delete")) {
         api_effects_delete(rq, data);
+    } else if (!strcmp(path, "/api/wled/scan")) {
+        send_json(rq, 200, wled_scan());
+    } else if (!strcmp(path, "/api/wled/read")) {
+        char host[300];
+        wa_host(data, host, sizeof(host));
+        send_json(rq, 200, wled_read(host));
+    } else if (!strcmp(path, "/api/wled/apply")) {
+        send_json(rq, 200, wled_apply(data));
     } else if (!strcmp(path, "/api/wled/check")) {
         char host[300];
         py_str(jget(data, "host"), host, sizeof(host));

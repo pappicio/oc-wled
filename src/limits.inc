@@ -4,6 +4,8 @@ static const struct { const char *k; double lo, hi; } LIMITS[] = {
     {"wled.offset", 0.0, 2000.0},
     {"wled.master_brightness", 1.0, 255.0},
     {"wled.idle_power_off_min", 0.0, 1440.0},
+    {"wled.boot_effect", 0.0, 255.0},
+    {"wled.boot_brightness", 1.0, 100.0},
     {"engine.fps", 5.0, 40.0},
     {"engine.poll_ms", 250.0, 10000.0},
     {"engine.poll_fast_ms", 100.0, 2000.0},
@@ -44,4 +46,8 @@ static const struct { const char *k; double lo, hi; } LIMITS[] = {
     {"states.paused.fallback_brightness", 1.0, 100.0},
     {"states.cooldown.fallback_brightness", 1.0, 100.0},
     {"states.error.fallback_brightness", 1.0, 100.0},
+    {"states.klipper_wait.brightness", 1.0, 100.0},
+    {"states.klipper_wait.period_s", 0.5, 20.0},
+    {"states.klipper_ok.brightness", 1.0, 100.0},
+    {"states.klipper_ok.duration_s", 1.0, 60.0},
 };

@@ -13,11 +13,12 @@
 #define CE_MAX_BYTES (16 * 1024)
 #define CE_MAX_USER 64
 #define CE_SCRATCH 2048
-#define CE_NSTATES 9
+#define CE_NSTATES 11
 #define CE_FORMAT "oc-wled-effect/1"
 
 static const char *const CE_STATES[CE_NSTATES] = {"idle",   "heating",   "ready",     "printing", "paused",
-                                                  "complete", "cancelled", "cooldown", "error"};
+                                                  "complete", "cancelled", "cooldown", "error",
+                                                  "klipper_wait", "klipper_ok"};
 static const char *const CE_TARGETS[] = {"all", "x1", "y", "x2", "x1+x2", NULL};
 static const char *const CE_TYPES[] = {"solid", "gradient", "rainbow", "breathe", "flash",
                                        "chase", "sparkle",  "fill",    "carriage", NULL};

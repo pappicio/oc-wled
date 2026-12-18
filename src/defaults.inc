@@ -1,7 +1,7 @@
 static const char DEFAULTS_JSON[] =
     "{\"version\":1,\"enabled\":true,\"language\":\"auto\",\"moonraker_url\":\"\",\"wled\":{\"host\":\"\",\"udp_port\":21324,"
     "\"led_count\":0,\"offset\":0,\"reverse\":false,\"master_brightness\":255,\"idle_power_off_min\":0,\"device\":\"wl"
-    "ed\",\"boot_effect\":\"solid\",\"boot_color\":\"#ffffff\",\"boot_brightness\":50},\"engine\":{\"fps\":20,\"poll_ms\":"
+    "ed\",\"boot_effect\":0,\"boot_color\":\"#ffffff\",\"boot_brightness\":50},\"engine\":{\"fps\":20,\"poll_ms\":"
     "600,\"poll_fast_ms\":200,\"poll_carriage_ms\":100},\"states\":{\"idle\":{\"enabled\":true,\"color\":\"#ffb36b\",\"b"
     "rightness\":12,\"fallback_off\":true,\"fallback_color\":\"#ffffff\",\"fallback_brightness\":50,\"custom\":\"\"},\""
     "heating\":{\"enabled\":true,\"mode\":\"fill\",\"gradient\":[\"#ffffff\",\"#ff0000\"],\"brightness\":80,\"bed_enabled"
@@ -22,4 +22,5 @@ static const char DEFAULTS_JSON[] =
     "n_s\":5,\"custom\":\"\"},\"cooldown\":{\"enabled\":true,\"from\":\"#ff2000\",\"to\":\"#0040ff\",\"low_temp\":45,\"bright"
     "ness\":35,\"fallback_off\":true,\"fallback_color\":\"#ffffff\",\"fallback_brightness\":50,\"custom\":\"\"},\"error"
     "\":{\"enabled\":true,\"color\":\"#ff0000\",\"brightness\":100,\"fallback_off\":true,\"fallback_color\":\"#ffffff\","
-    "\"fallback_brightness\":50,\"custom\":\"\"}}}";
+    "\"fallback_brightness\":50,"
+    "\"custom\":\"\"},\"klipper_wait\":{\"enabled\":true,\"effect\":\"breathe\",\"color\":\"#0050ff\",\"brightness\":40,\"period_s\":2.0,\"custom\":\"\"},\"klipper_ok\":{\"enabled\":true,\"effect\":\"solid\",\"color\":\"#00ff55\",\"brightness\":80,\"duration_s\":5,\"custom\":\"\"}}}";

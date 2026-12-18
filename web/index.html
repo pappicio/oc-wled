@@ -116,6 +116,15 @@ button.small { padding: 3px 9px; }
 .tabs button { border: 0; border-bottom: 3px solid transparent; border-radius: 0; background: none; padding: 9px 16px; color: var(--muted); font-weight: 600; }
 .tabs button.active { color: var(--text); border-bottom-color: var(--accent); }
 body.fx-tab .savebar { display: none; }
+body.wl-tab .savebar { display: none; }
+#wltab { display: grid; grid-template-columns: repeat(auto-fit, minmax(340px, 1fr)); gap: 14px; margin-top: 14px; align-items: start; }
+#wltab .devs { display: grid; gap: 6px; padding: 0 14px 14px; }
+#wltab .dev { display: flex; gap: 10px; align-items: center; justify-content: space-between; background: var(--panel2); border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; }
+#wltab .dev.cur { border-color: var(--accent); }
+#wltab .dev small { color: var(--muted); }
+#wltab .acts { display: flex; gap: 8px; flex-wrap: wrap; padding: 0 14px 14px; align-items: center; }
+#wltab .wlmsg { padding: 0 14px 12px; font-size: 13px; }
+#wltab .wlmsg.ok { color: var(--ok); } #wltab .wlmsg.bad { color: var(--bad); }
 body.fx-tab .live { position: sticky; top: 0; z-index: 9; }
 body.fx-tab canvas { height: 140px; }
 body.fx-tab .zoom-control { display: none; }
@@ -184,9 +193,10 @@ button.danger:hover { border-color: var(--bad); color: var(--bad); }
       </label>
     </div>
   </div>
-  <nav class="tabs"><button id="tab-settings" class="active"></button><button id="tab-fx"></button></nav>
+  <nav class="tabs"><button id="tab-settings" class="active"></button><button id="tab-fx"></button><button id="tab-wled">WLED</button></nav>
   <main id="cards"></main>
   <section id="fxed" hidden></section>
+  <section id="wltab" hidden></section>
 </div>
 <div class="savebar"><div class="wrap">
   <span class="msg" id="msg"></span>
@@ -200,7 +210,7 @@ const T = {
   it: {
     power_on: "Accendi", power_off: "Spegni", bri: "Luminosità", strip_off: "strip spenta",
     restart: "riavvia il servizio dopo l'aggiornamento", printer: "Stampante", offline: "Moonraker non raggiungibile", wled_ok: "WLED", wled_bad: "WLED non raggiungibile", wled_none: "WLED non impostato",
-    state: {idle:"a riposo", heating:"riscaldamento", ready:"pronta", printing:"stampa", paused:"pausa", complete:"finita", cancelled:"annullata", cooldown:"raffreddamento", error:"errore", off:"spenta"},
+    state: {idle:"a riposo", heating:"riscaldamento", ready:"pronta", printing:"stampa", paused:"pausa", complete:"finita", cancelled:"annullata", cooldown:"raffreddamento", error:"errore", off:"spenta", klipper_wait:"attesa Klipper", klipper_ok:"Klipper connesso"},
     ps: {standby:"fermo", printing:"in stampa", paused:"in pausa", complete:"finita", cancelled:"annullata", error:"errore"},
     testing: "Prova in corso", stop_test: "Ferma prova", save: "Salva", reset: "Ripristina predefiniti",
     dirty: "Modifiche non salvate", saved: "Salvato", save_fail: "Salvataggio non riuscito", reset_ask: "Ripristinare tutte le impostazioni (WLED escluso)?",
@@ -209,14 +219,14 @@ const T = {
     "t.test_x": "Test X · X1 + X2", "t.test_y": "Test Y · segmento centrale", "t.test_diagonal": "Test diagonale · X + Y",
     "t.paused": "Prova pausa", "t.complete": "Prova fine stampa", "t.cancelled": "Prova annullata", "t.cooldown": "Prova raffreddamento", "t.error": "Prova errore", "t.idle": "Prova riposo",
     "c.wled": "Collegamento WLED", "c.heating": "Riscaldamento", "c.ready": "Temperatura raggiunta", "c.printing": "Stampa", "c.paused": "Pausa",
-    "c.complete": "Stampa finita", "c.cancelled": "Stampa annullata", "c.cooldown": "Raffreddamento", "c.error": "Errore", "c.idle": "A riposo", "c.advanced": "Avanzate",
+    "c.complete": "Stampa finita", "c.cancelled": "Stampa annullata", "c.cooldown": "Raffreddamento", "c.error": "Errore", "c.idle": "A riposo", "c.klipper_wait": "Klipper non connesso", "c.klipper_ok": "Klipper connesso", "t.klipper_wait": "Prova attesa Klipper", "t.klipper_ok": "Prova Klipper connesso", "o.flash": "Lampeggio", "f.period_s_wait": "Velocità respiro (s)", "d.klipper_wait": "Finché Moonraker/Klipper non risponde (accensione, riavvio firmware). Resta finché Klipper non è pronto.", "d.klipper_ok": "Per qualche secondo quando Klipper diventa pronto, poi si passa a riposo.", "c.advanced": "Avanzate",
     "d.wled": "Indirizzo della strip e numero di LED. In WLED attiva Config → Sync → Receive UDP realtime.",
     "d.heating": "Prima del via: dal bianco al rosso mentre l'hotend sale verso il target (e arancio per il piatto).",
     "d.ready": "Tutti i riscaldatori al target, in attesa che parta la stampa.",
     "d.printing": "Durante la stampa: un riflesso luminoso segue il carrello sulla strip.",
     "d.complete": "Dopo l'ultimo layer, poi passa al raffreddamento.", "d.cooldown": "Dal rosso al blu finché l'hotend scende sotto la soglia.",
     "d.idle": "Colore tenue quando la stampante non fa nulla.", "d.error": "Errore di Klipper o stampante in shutdown.", "d.advanced": "Frequenze di aggiornamento e indirizzo Moonraker.",
-    "f.enabled": "Plugin attivo", "f.effect_on": "Effetto attivo", "f.fallback_off": "Strip spenta", "f.fallback_color": "Colore fisso", "f.fallback_brightness": "Luminosità fissa", "f.wled.device": "Dispositivo LED", "f.wled.boot_effect": "Luce all'accensione", "f.wled.boot_color": "Colore all'accensione", "f.wled.boot_brightness": "Luminosità all'accensione", "f.wled.host": "Host (WLED / opencreatorled.local)", "f.wled.led_count": "Numero LED", "f.wled.offset": "Primo LED usato", "f.wled.reverse": "Inverti direzione",
+    "f.enabled": "Plugin attivo", "f.effect_on": "Effetto attivo", "f.fallback_off": "Strip spenta", "f.fallback_color": "Colore fisso", "f.fallback_brightness": "Luminosità fissa", "f.wled.device": "Dispositivo LED", "f.wled.boot_effect": "Luce all'accensione", "f.wled.boot_color": "Colore all'accensione", "f.wled.boot_brightness": "Luminosità all'accensione", "f.wled.host": "Host WLED (IP o nome.local)", "f.wled.led_count": "Numero LED", "f.wled.offset": "Primo LED usato", "f.wled.reverse": "Inverti direzione",
     "f.wled.master_brightness": "Luminosità massima", "f.wled.idle_power_off_min": "Spegni dopo (min)",
     "h.led_count": "0 = automatico (letto dal dispositivo)", "h.boot": "Salvata nel dispositivo: la strip la mostra da sola all'accensione, prima che il plugin si colleghi.", "h.idle_off": "0 = mai. Spegne la strip dopo questi minuti a riposo.",
     "f.mode": "Modo", "f.gradient": "Gradiente hotend", "f.bed_gradient": "Gradiente piatto", "f.brightness": "Luminosità", "f.bed_enabled": "Mostra anche il piatto",
@@ -229,7 +239,7 @@ const T = {
     "f.low_temp": "Soglia (°C)", "f.fps": "Immagini al secondo", "f.poll_ms": "Lettura Moonraker (ms)", "f.poll_fast_ms": "Polling durante la stampa (ms)", "f.poll_carriage_ms": "Polling movimento carrello (ms)",
     "f.moonraker_url": "Indirizzo Moonraker", "f.udp_port": "Porta UDP realtime", "h.moonraker": "Vuoto = automatico (SoC o SBC in tunneled)",
     "o.fill": "Riempimento (termometro)", "o.fade": "Tono unico", "o.carriage": "Riflesso sul carrello", "o.progress": "Barra di avanzamento", "o.carriage_progress": "Barra + riflesso",
-    "o.solid": "Colore fisso", "o.wled": "WLED", "o.opencreatorled": "OpenCreatorLED", "o.breathe": "Respiro", "o.chase": "Cometa", "o.off": "Spento", "o.x": "X", "o.y": "Y", "o.rainbow": "Arcobaleno", "o.pulse": "Pulsazione",
+    "o.solid": "Colore fisso", "o.wled": "WLED", "o.breathe": "Respiro", "o.chase": "Cometa", "o.off": "Spento", "o.x": "X", "o.y": "Y", "o.rainbow": "Arcobaleno", "o.pulse": "Pulsazione",
     "ts.x_same": "X1 + X2 · stesso lato", "ts.x_inv": "X1 + X2 · invertito (X1 a dx → X2 a sx)", "ts.y": "Y · segmento centrale",
     "ts.start": "Inizio", "ts.center": "Centro", "ts.end": "Fine", "ts.title": "Test statici (carrello fermo, con corsa massima e offset)",
     "ts.hint": "Il carrello simulato resta fermo dove clicchi, applicando corsa massima e Min/Max Offset Adjust come per il carrello vero. Premi «Ferma prova» per uscire.",
@@ -238,7 +248,7 @@ const T = {
   en: {
     power_on: "Turn on", power_off: "Turn off", bri: "Brightness", strip_off: "strip off",
     restart: "restart the service after the update", printer: "Printer", offline: "Moonraker unreachable", wled_ok: "WLED", wled_bad: "WLED unreachable", wled_none: "WLED not set",
-    state: {idle:"idle", heating:"heating", ready:"ready", printing:"printing", paused:"paused", complete:"complete", cancelled:"cancelled", cooldown:"cooling down", error:"error", off:"off"},
+    state: {idle:"idle", heating:"heating", ready:"ready", printing:"printing", paused:"paused", complete:"complete", cancelled:"cancelled", cooldown:"cooling down", error:"error", off:"off", klipper_wait:"waiting for Klipper", klipper_ok:"Klipper connected"},
     ps: {standby:"standby", printing:"printing", paused:"paused", complete:"complete", cancelled:"cancelled", error:"error"},
     testing: "Test running", stop_test: "Stop test", save: "Save", reset: "Reset to defaults",
     dirty: "Unsaved changes", saved: "Saved", save_fail: "Save failed", reset_ask: "Reset all settings (except WLED)?",
@@ -247,14 +257,14 @@ const T = {
     "t.test_x": "Test X · X1 + X2", "t.test_y": "Test Y · centre segment", "t.test_diagonal": "Diagonal test · X + Y",
     "t.paused": "Test paused", "t.complete": "Test complete", "t.cancelled": "Test cancelled", "t.cooldown": "Test cooldown", "t.error": "Test error", "t.idle": "Test idle",
     "c.wled": "WLED connection", "c.heating": "Heating", "c.ready": "Target reached", "c.printing": "Printing", "c.paused": "Paused",
-    "c.complete": "Print complete", "c.cancelled": "Print cancelled", "c.cooldown": "Cooldown", "c.error": "Error", "c.idle": "Idle", "c.advanced": "Advanced",
+    "c.complete": "Print complete", "c.cancelled": "Print cancelled", "c.cooldown": "Cooldown", "c.error": "Error", "c.idle": "Idle", "c.klipper_wait": "Klipper not connected", "c.klipper_ok": "Klipper connected", "t.klipper_wait": "Test waiting for Klipper", "t.klipper_ok": "Test Klipper connected", "o.flash": "Flash", "f.period_s_wait": "Breathe speed (s)", "d.klipper_wait": "While Moonraker/Klipper is not answering (power-on, firmware restart). Stays until Klipper is ready.", "d.klipper_ok": "For a few seconds when Klipper becomes ready, then back to idle.", "c.advanced": "Advanced",
     "d.wled": "Strip address and LED count. In WLED enable Config → Sync → Receive UDP realtime.",
     "d.heating": "Before the print: white to red as the hotend climbs to target (orange for the bed).",
     "d.ready": "All heaters at target, waiting for the print to start.",
     "d.printing": "While printing: a bright glow follows the carriage along the strip.",
     "d.complete": "After the last layer, then moves on to cooldown.", "d.cooldown": "Red to blue until the hotend drops below the threshold.",
     "d.idle": "Soft colour when the printer is doing nothing.", "d.error": "Klipper error or printer shutdown.", "d.advanced": "Refresh rates and Moonraker address.",
-    "f.enabled": "Plugin enabled", "f.effect_on": "Effect enabled", "f.fallback_off": "Strip off", "f.fallback_color": "Fixed colour", "f.fallback_brightness": "Fixed brightness", "f.wled.device": "LED device", "f.wled.boot_effect": "Power-on light", "f.wled.boot_color": "Power-on colour", "f.wled.boot_brightness": "Power-on brightness", "f.wled.host": "Host (WLED / opencreatorled.local)", "f.wled.led_count": "LED count", "f.wled.offset": "First LED used", "f.wled.reverse": "Reverse direction",
+    "f.enabled": "Plugin enabled", "f.effect_on": "Effect enabled", "f.fallback_off": "Strip off", "f.fallback_color": "Fixed colour", "f.fallback_brightness": "Fixed brightness", "f.wled.device": "LED device", "f.wled.boot_effect": "Power-on light", "f.wled.boot_color": "Power-on colour", "f.wled.boot_brightness": "Power-on brightness", "f.wled.host": "WLED host (IP or name.local)", "f.wled.led_count": "LED count", "f.wled.offset": "First LED used", "f.wled.reverse": "Reverse direction",
     "f.wled.master_brightness": "Max brightness", "f.wled.idle_power_off_min": "Power off after (min)",
     "h.led_count": "0 = automatic (read from the device)", "h.boot": "Stored in the device: the strip shows it by itself at power-on, before the plugin connects.", "h.idle_off": "0 = never. Turns the strip off after this many idle minutes.",
     "f.mode": "Mode", "f.gradient": "Hotend gradient", "f.bed_gradient": "Bed gradient", "f.brightness": "Brightness", "f.bed_enabled": "Show the bed too",
@@ -267,7 +277,7 @@ const T = {
     "f.low_temp": "Threshold (°C)", "f.fps": "Frames per second", "f.poll_ms": "Moonraker poll (ms)", "f.poll_fast_ms": "Polling while printing (ms)", "f.poll_carriage_ms": "Carriage tracking poll (ms)",
     "f.moonraker_url": "Moonraker address", "f.udp_port": "UDP realtime port", "h.moonraker": "Empty = automatic (SoC, or SBC in tunneled)",
     "o.fill": "Fill (thermometer)", "o.fade": "Single tone", "o.carriage": "Glow on the carriage", "o.progress": "Progress bar", "o.carriage_progress": "Bar + glow",
-    "o.solid": "Solid colour", "o.wled": "WLED", "o.opencreatorled": "OpenCreatorLED", "o.breathe": "Breathe", "o.chase": "Comet", "o.off": "Off", "o.x": "X", "o.y": "Y", "o.rainbow": "Rainbow", "o.pulse": "Pulse",
+    "o.solid": "Solid colour", "o.wled": "WLED", "o.breathe": "Breathe", "o.chase": "Comet", "o.off": "Off", "o.x": "X", "o.y": "Y", "o.rainbow": "Rainbow", "o.pulse": "Pulse",
     "ts.x_same": "X1 + X2 · same side", "ts.x_inv": "X1 + X2 · inverted (X1 right → X2 left)", "ts.y": "Y · centre segment",
     "ts.start": "Start", "ts.center": "Centre", "ts.end": "End", "ts.title": "Static tests (carriage held, with max travel and offsets)",
     "ts.hint": "The simulated carriage stays where you click, applying max travel and Min/Max Offset Adjust like the real carriage. Press “Stop test” to leave.",
@@ -275,19 +285,27 @@ const T = {
   }
 };
 
-const COLORS = {heating:"#ff5a36", ready:"#ff0000", printing:"#ffffff", paused:"#ffa000", complete:"#00ff55", cancelled:"#ff3b30", cooldown:"#3a7bff", error:"#ff0000", idle:"#ffb36b", wled:"#8b97a6", advanced:"#8b97a6"};
+const COLORS = {heating:"#ff5a36", ready:"#ff0000", printing:"#ffffff", paused:"#ffa000", complete:"#00ff55", cancelled:"#ff3b30", cooldown:"#3a7bff", error:"#ff0000", idle:"#ffb36b", klipper_wait:"#0050ff", klipper_ok:"#00ff55", wled:"#8b97a6", advanced:"#8b97a6"};
 const CARDS = [
   {id: "wled", open: true, fields: [
     {p: "enabled", t: "check", key: "f.enabled"},
-    {p: "wled.device", t: "select", opts: ["wled", "opencreatorled"], key: "f.wled.device"},
     {p: "wled.host", t: "host", key: "f.wled.host"},
     {p: "wled.led_count", t: "num", min: 0, max: 2000, key: "f.wled.led_count", hint: "h.led_count"},
     {p: "wled.offset", t: "num", min: 0, max: 2000, key: "f.wled.offset"},
     {p: "wled.reverse", t: "check", key: "f.wled.reverse"},
-    {p: "wled.boot_effect", t: "select", opts: ["solid", "breathe", "rainbow", "chase", "off"], key: "f.wled.boot_effect", hint: "h.boot", when: c => c.wled.device === "opencreatorled"},
-    {p: "wled.boot_color", t: "color", key: "f.wled.boot_color", when: c => c.wled.device === "opencreatorled" && c.wled.boot_effect !== "rainbow" && c.wled.boot_effect !== "off"},
-    {p: "wled.boot_brightness", t: "range", min: 1, max: 100, unit: "%", key: "f.wled.boot_brightness", when: c => c.wled.device === "opencreatorled" && c.wled.boot_effect !== "off"},
     {p: "wled.idle_power_off_min", t: "num", min: 0, max: 1440, key: "f.wled.idle_power_off_min", hint: "h.idle_off"}]},
+  {id: "klipper_wait", base: "states.klipper_wait", tests: ["klipper_wait"], fields: [
+    {p: "enabled", t: "check", key: "f.effect_on"},
+    {p: "effect", t: "select", opts: ["breathe", "solid", "rainbow"], key: "f.effect"},
+    {p: "color", t: "color", key: "f.color", when: c => c.states.klipper_wait.effect !== "rainbow"},
+    {p: "brightness", t: "range", min: 1, max: 100, unit: "%", key: "f.brightness"},
+    {p: "period_s", t: "range", min: 0.5, max: 20, step: 0.5, key: "f.period_s_wait", when: c => c.states.klipper_wait.effect === "breathe"}]},
+  {id: "klipper_ok", base: "states.klipper_ok", tests: ["klipper_ok"], fields: [
+    {p: "enabled", t: "check", key: "f.effect_on"},
+    {p: "effect", t: "select", opts: ["solid", "pulse", "flash", "rainbow"], key: "f.effect"},
+    {p: "color", t: "color", key: "f.color", when: c => c.states.klipper_ok.effect !== "rainbow"},
+    {p: "brightness", t: "range", min: 1, max: 100, unit: "%", key: "f.brightness"},
+    {p: "duration_s", t: "range", min: 1, max: 60, key: "f.duration_s"}]},
   {id: "heating", base: "states.heating", tests: ["heating", "heating_bed"], open: true, fields: [
     {p: "mode", t: "select", opts: ["fill", "fade"], key: "f.mode"},
     {p: "gradient", t: "gradient", key: "f.gradient"},
@@ -958,14 +976,20 @@ function fxBar() {
 }
 
 async function showTab(name) {
-  const isFx = name === "fx";
-  if (!isFx && !fxConfirmLeave()) return;
+  const cur = document.body.classList.contains("fx-tab") ? "fx" : document.body.classList.contains("wl-tab") ? "wled" : "settings";
+  if (cur === "fx" && name !== "fx" && !fxConfirmLeave()) return;
+  const isFx = name === "fx", isWl = name === "wled";
   document.body.classList.toggle("fx-tab", isFx);
-  $("#cards").hidden = isFx;
+  document.body.classList.toggle("wl-tab", isWl);
+  $("#cards").hidden = isFx || isWl;
   $("#fxed").hidden = !isFx;
-  $("#tab-settings").classList.toggle("active", !isFx);
+  $("#wltab").hidden = !isWl;
+  $("#tab-settings").classList.toggle("active", !isFx && !isWl);
   $("#tab-fx").classList.toggle("active", isFx);
-  if (isFx) { await fxLoadList(); renderFx(); } else { await fxLoadList(); render(); }
+  $("#tab-wled").classList.toggle("active", isWl);
+  if (isFx) { await fxLoadList(); renderFx(); }
+  else if (isWl) { wlRender(); if (!WL.info && cfg.wled.host) wlRead(); }
+  else { await fxLoadList(); render(); }
 }
 async function openEffectsTab(id, stateId) {
   if (stateId && testStates.includes(stateId)) fxTestState = stateId;
@@ -1205,6 +1229,141 @@ async function poll() {
   timer = setTimeout(poll, document.hidden ? 3000 : 400);
 }
 
+// ============================================================ WLED tab (scan, network, name, LED count, boot preset)
+const WLT = {
+  it: {
+    find: "Trova WLED in rete", find_d: "Cerca i WLED sulla rete della stampante e scegli quello da usare.",
+    scan: "Cerca", scanning: "Ricerca in corso…", none: "Nessun WLED trovato.", use: "Usa questo", inuse: "in uso",
+    cur: "WLED in uso", noh: "Nessun WLED scelto: cercalo qui sopra o scrivi l'host nella scheda Impostazioni.", reread: "Rileggi",
+    net: "Rete e nome", net_d: "Indirizzo di WLED e nome in rete (nome.local). WLED si riavvia dopo l'applicazione.",
+    dhcp: "DHCP (indirizzo dal router)", ip: "IP", gw: "Gateway", sn: "Subnet mask", mdns: "Nome (.local)",
+    net_apply: "Applica e riavvia WLED", net_ask: "WLED si riavvia con le nuove impostazioni di rete. Continuare?",
+    net_ok: "Fatto. WLED si sta riavviando: il plugin ora usa {host}.",
+    conf: "Configurazione WLED", conf_d: "Rete, nome, LED, pin dati e luce all'accensione (salvata dentro WLED). Un solo Applica: WLED si riavvia una volta.",
+    pin: "Pin dati (GPIO)", apply: "Applica e riavvia WLED", ask: "WLED si riavvia con queste impostazioni. Continuare?",
+    applying: "Invio a WLED…", waiting: "In attesa di WLED su {host}… ({s}s)", done: "Fatto: WLED è di nuovo online su {host}.",
+    timeout: "WLED non risponde su {host} dopo 60s: controlla IP/gateway (o la rete) e premi Rileggi.",
+    boot: "LED e accensione", boot_d: "Salvati dentro WLED: all'accensione la strip mostra questa luce da sola, prima che il plugin si colleghi.",
+    leds: "Numero LED", fx: "Effetto", color: "Colore", bri: "Luminosità",
+    boot_apply: "Salva in WLED", boot_ok: "Salvato in WLED (preset {ps} all'avvio).", boot_okrb: "Salvato. Numero LED cambiato: WLED si riavvia.",
+    info: "{name} · v{ver} · {ip} · rete {ssid} · pin {pin}", ours: "accensione: preset del plugin", notours: "accensione: preset {ps} di WLED",
+    loading: "Lettura di WLED…", err: "Errore: {e}"
+  },
+  en: {
+    find: "Find WLED on the network", find_d: "Look for WLED devices on the printer's network and pick the one to use.",
+    scan: "Search", scanning: "Searching…", none: "No WLED found.", use: "Use this", inuse: "in use",
+    cur: "WLED in use", noh: "No WLED chosen: search above or type the host in the Settings tab.", reread: "Reload",
+    net: "Network and name", net_d: "WLED address and network name (name.local). WLED reboots after applying.",
+    dhcp: "DHCP (address from the router)", ip: "IP", gw: "Gateway", sn: "Subnet mask", mdns: "Name (.local)",
+    net_apply: "Apply and reboot WLED", net_ask: "WLED will reboot with the new network settings. Continue?",
+    net_ok: "Done. WLED is rebooting: the plugin now uses {host}.",
+    conf: "WLED configuration", conf_d: "Network, name, LEDs, data pin and power-on light (stored inside WLED). One Apply: WLED reboots once.",
+    pin: "Data pin (GPIO)", apply: "Apply and reboot WLED", ask: "WLED will reboot with these settings. Continue?",
+    applying: "Sending to WLED…", waiting: "Waiting for WLED at {host}… ({s}s)", done: "Done: WLED is back online at {host}.",
+    timeout: "WLED does not answer at {host} after 60s: check IP/gateway (or the network) and press Reload.",
+    boot: "LEDs and power-on", boot_d: "Stored inside WLED: at power-on the strip shows this light by itself, before the plugin connects.",
+    leds: "LED count", fx: "Effect", color: "Colour", bri: "Brightness",
+    boot_apply: "Save to WLED", boot_ok: "Saved to WLED (preset {ps} at boot).", boot_okrb: "Saved. LED count changed: WLED is rebooting.",
+    info: "{name} · v{ver} · {ip} · network {ssid} · pin {pin}", ours: "power-on: plugin preset", notours: "power-on: WLED preset {ps}",
+    loading: "Reading WLED…", err: "Error: {e}"
+  }
+};
+const wt = (k, vars) => { let v = (WLT[lang] && WLT[lang][k]) ?? WLT.en[k] ?? k; if (vars) for (const x in vars) v = v.replace("{" + x + "}", vars[x]); return v; };
+const WL = {devices: null, info: null, busy: "", msg: null, net: null, boot: null};
+function wlMsg(text, cls) { WL.msg = text ? {text, cls} : null; wlRender(); }
+async function wlScan() {
+  WL.busy = "scan"; WL.devices = null; wlMsg(wt("scanning"), "");
+  try { const r = await api("/api/wled/scan", {}); WL.devices = r.devices || []; wlMsg(WL.devices.length ? "" : wt("none"), WL.devices.length ? "" : "bad"); }
+  catch (e) { wlMsg(wt("err", {e: e.message}), "bad"); }
+  WL.busy = ""; wlRender();
+}
+async function wlUse(ip) {
+  const r = await api("/api/config", Object.assign(clone(cfg), {wled: Object.assign(clone(cfg.wled), {host: ip})}));
+  cfg.wled.host = r.config.wled.host; WL.info = null; await wlRead();
+}
+async function wlRead() {
+  if (!cfg.wled.host) { WL.info = null; wlRender(); return; }
+  WL.busy = "read"; wlMsg(wt("loading"), "");
+  try {
+    const r = await api("/api/wled/read", {host: cfg.wled.host});
+    if (!r.ok) throw new Error(r.error);
+    WL.info = r;
+    WL.net = {dhcp: !!r.dhcp, ip: r.static_ip || r.ip || "", gw: r.gw || "", sn: r.sn || "255.255.255.0", mdns: (!r.mdns || r.mdns.startsWith("wled-")) ? "opencreatorled" : r.mdns};
+    WL.boot = {leds: r.led_len || 0, pin: r.led_pin ?? 16, fx: Number(cfg.wled.boot_effect) || 0, color: cfg.wled.boot_color || "#ffffff", bri: cfg.wled.boot_brightness || 50};
+    WL.msg = null;
+  } catch (e) { WL.msg = {text: wt("err", {e: e.message}), cls: "bad"}; }
+  WL.busy = ""; wlRender();
+}
+async function wlApply() {
+  if (!confirm(wt("ask"))) return;
+  WL.busy = "apply"; wlMsg(wt("applying"), "");
+  let host;
+  try {
+    const r = await api("/api/wled/apply", Object.assign({host: cfg.wled.host}, WL.net, WL.boot));
+    if (!r.ok) throw new Error(r.error);
+    host = r.host; cfg.wled.host = host;
+    cfg.wled.boot_effect = WL.boot.fx; cfg.wled.boot_color = WL.boot.color; cfg.wled.boot_brightness = WL.boot.bri;
+  } catch (e) { WL.busy = ""; wlMsg(wt("err", {e: e.message}), "bad"); return; }
+  // WLED reboots (maybe on a new address): wait until it answers there
+  const t0 = Date.now();
+  await new Promise(res => setTimeout(res, 4000));
+  while (Date.now() - t0 < 60000) {
+    wlMsg(wt("waiting", {host, s: Math.round((Date.now() - t0) / 1000)}), "");
+    try { const c = await api("/api/wled/check", {host}); if (c.ok) { WL.busy = ""; await wlRead(); wlMsg(wt("done", {host}), "ok"); return; } } catch (_) {}
+    await new Promise(res => setTimeout(res, 2000));
+  }
+  WL.busy = ""; wlMsg(wt("timeout", {host}), "bad");
+}
+function wlRow(label, ctl) { return el("div", {class: "row"}, el("label", {}, label), el("div", {class: "ctl"}, ctl)); }
+function wlCard(title, desc, ...body) {
+  return el("section", {class: "card"}, el("div", {class: "card-title"}, el("i", {class: "swatch", style: "background:#8b97a6"}), title),
+    el("p", {class: "desc"}, desc), ...body);
+}
+function wlRender() {
+  const root = $("#wltab"); if (!root) return;
+  root.textContent = "";
+  const busy = !!WL.busy, I = WL.info;
+  // 1) find
+  const devs = el("div", {class: "devs"});
+  for (const d of WL.devices || []) {
+    const isCur = d.ip === cfg.wled.host;
+    devs.append(el("div", {class: "dev" + (isCur ? " cur" : "")},
+      el("span", {}, el("b", {}, d.name || "WLED"), " ", el("small", {}, d.ip + " · v" + d.ver + " · " + d.leds + " LED")),
+      isCur ? el("small", {}, wt("inuse")) : el("button", {class: "small", onclick: () => wlUse(d.ip), disabled: busy ? "" : null}, wt("use"))));
+  }
+  const cur = el("div", {class: "devs"}, el("div", {class: "dev cur"},
+    el("span", {}, el("b", {}, wt("cur")), " ", el("small", {}, cfg.wled.host || "—")),
+    el("button", {class: "small", onclick: wlRead, disabled: busy || !cfg.wled.host ? "" : null}, wt("reread"))));
+  if (I) cur.append(el("small", {style: "padding:0 4px"}, wt("info", {name: I.name || "WLED", ver: I.ver, ip: I.ip, ssid: I.ssid || "—", pin: I.led_pin ?? "—"}) +
+    " · " + (I.boot_is_ours ? wt("ours") : wt("notours", {ps: I.boot_preset}))));
+  else if (!cfg.wled.host) cur.append(el("small", {style: "padding:0 4px"}, wt("noh")));
+  root.append(wlCard(wt("find"), wt("find_d"),
+    el("div", {class: "acts"}, el("button", {class: "primary", onclick: wlScan, disabled: busy ? "" : null}, WL.busy === "scan" ? wt("scanning") : wt("scan"))),
+    devs, cur,
+    WL.msg && WL.busy !== "apply" ? el("div", {class: "wlmsg " + (WL.msg.cls || "")}, WL.msg.text) : null));
+  if (!I) return;
+  // 2) one card: network + name + LEDs + pin + boot look, single apply/reboot
+  const N = WL.net, B = WL.boot, f = el("div", {class: "fields"});
+  const inp = (o, k, ph) => el("input", {type: "text", value: o[k] || "", placeholder: ph || "", class: "host", oninput: e => { o[k] = e.target.value.trim(); }});
+  f.append(wlRow(wt("dhcp"), el("input", {type: "checkbox", ...(N.dhcp ? {checked: ""} : {}), onchange: e => { N.dhcp = e.target.checked; wlRender(); }})));
+  if (!N.dhcp) { f.append(wlRow(wt("ip"), inp(N, "ip", "192.168.1.50"))); f.append(wlRow(wt("gw"), inp(N, "gw", "192.168.1.1"))); f.append(wlRow(wt("sn"), inp(N, "sn", "255.255.255.0"))); }
+  f.append(wlRow(wt("mdns"), inp(N, "mdns", "opencreatorled")));
+  const sel = el("select", {onchange: e => { B.fx = Number(e.target.value); }});
+  (I.effects || []).forEach((n, i) => { if (n && n !== "RSVD" && n !== "-") sel.append(el("option", {value: i, ...(i === B.fx ? {selected: ""} : {})}, n)); });
+  const briOut = el("span", {class: "val"}, B.bri + "%");
+  f.append(wlRow(wt("leds"), el("input", {type: "number", min: 1, max: 2000, value: B.leds, oninput: e => { B.leds = Number(e.target.value); }})));
+  f.append(wlRow(wt("pin"), el("input", {type: "number", min: 0, max: 48, value: B.pin, oninput: e => { B.pin = Number(e.target.value); }})));
+  f.append(wlRow(wt("fx"), sel));
+  f.append(wlRow(wt("color"), el("input", {type: "color", value: B.color, oninput: e => { B.color = e.target.value; }})));
+  f.append(wlRow(wt("bri"), el("span", {}, el("input", {type: "range", min: 1, max: 100, value: B.bri, oninput: e => { B.bri = Number(e.target.value); briOut.textContent = B.bri + "%"; }}), briOut)));
+  if (I.net_error) f.append(el("div", {class: "wlmsg bad"}, I.net_error));
+  if (I.led_error) f.append(el("div", {class: "wlmsg bad"}, I.led_error));
+  root.append(wlCard(wt("conf"), wt("conf_d"), f,
+    el("div", {class: "acts"},
+      el("button", {class: "primary", onclick: wlApply, disabled: busy || I.net_error ? "" : null}, wt("apply")),
+      WL.busy === "apply" && WL.msg ? el("span", {class: "wlmsg"}, WL.msg.text) : null)));
+}
+
 async function init() {
   const res = await api("/api/config");
   cfg = res.config; defaults = res.defaults;
@@ -1213,6 +1372,7 @@ async function init() {
   render(); markDirty(false);
   $("#tab-settings").addEventListener("click", () => showTab("settings"));
   $("#tab-fx").addEventListener("click", () => showTab("fx"));
+  $("#tab-wled").addEventListener("click", () => showTab("wled"));
   applyPreviewZoom();
   $("#preview-zoom").addEventListener("input", e => {
     previewZoom = Number(e.target.value);
