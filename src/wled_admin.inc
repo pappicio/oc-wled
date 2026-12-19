@@ -686,6 +686,7 @@ static Json *wled_preview(const Json *data)
         return wa_fail(err);
     }
     json_free(st);
+    WLA("WLED effect test: fx %d, %s, %d%%, %d s", (int)fx, col, (int)bri_pc, (int)secs);
     if (!running) spawn(wl_prev_thread, NULL, 128 * 1024);
     r = jobj();
     jset(r, "ok", jbool(1));

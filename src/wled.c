@@ -23,11 +23,10 @@
 #include "json.h"
 #include "util.h"
 
-#define VERSION "0.5.1"
+#define VERSION "0.5.6"
 #define MAX_BODY (64 * 1024)
 #define INFO_EVERY 15.0
 #define FADE_S 0.5
-#define HEAT_TOL 2.0
 #define DEFAULT_LEDS 65
 
 #include "defaults.inc"
@@ -42,12 +41,28 @@ static char DATA[512], CFG_PATH[600], STATE_PATH[600], CL_PATH[600], WEB_DIR[600
 static char API_CONFIG[600], TUNNEL_MARKER[600];
 static Json *CFG, *DEFAULTS;
 
+/* activity log: 0 off (startup and errors only, as always), 1 activity (state changes, power, tests),
+   2 debug (+ Moonraker changes, hysteresis, latches, sudden dark frames, send errors), 3 verbose (+ every poll) */
+static volatile int LOGLV;
+#define WLA(...) do { if (LOGLV >= 1) wlog(__VA_ARGS__); } while (0)
+#define WLD(...) do { if (LOGLV >= 2) wlog(__VA_ARGS__); } while (0)
+#define WLV(...) do { if (LOGLV >= 3) wlog(__VA_ARGS__); } while (0)
+
 static void wlog(const char *fmt, ...) __attribute__((format(printf, 1, 2)));
 static void wlog(const char *fmt, ...)
 {
     va_list ap;
     pthread_mutex_lock(&G);
     printf("[OpenCreator WLED] ");
+    if (LOGLV > 0) {   /* timestamps only when the activity log is on: the default log stays as before */
+        struct timeval tv;
+        struct tm tmv;
+        char ts[16];
+        gettimeofday(&tv, NULL);
+        localtime_r(&tv.tv_sec, &tmv);
+        strftime(ts, sizeof(ts), "%H:%M:%S", &tmv);
+        printf("%s.%d ", ts, (int)(tv.tv_usec / 100000));
+    }
     va_start(ap, fmt);
     vprintf(fmt, ap);
     va_end(ap);
@@ -211,14 +226,15 @@ static int in_list(const char *where, const char *const *tbl, size_t cnt, size_t
 }
 
 static const char *CH_KEYS[] = {"language", "states.heating.mode", "states.printing.effect", "states.printing.axis",
-                                "states.complete.effect", "states.klipper_wait.effect", "states.klipper_ok.effect"};
+                                "states.complete.effect", "states.klipper_wait.effect", "states.klipper_ok.effect", "log_level"};
 static const char *CH_VALS[][5] = {{"auto", "it", "en", NULL},
                                    {"fill", "fade", NULL},
                                    {"carriage", "progress", "carriage_progress", "solid", NULL},
                                    {"x", "y", NULL},
                                    {"rainbow", "pulse", "solid", NULL},
                                    {"breathe", "solid", "rainbow", NULL},
-                                   {"solid", "pulse", "flash", "rainbow", NULL}};
+                                   {"solid", "pulse", "flash", "rainbow", NULL},
+                                   {"off", "activity", "debug", "verbose", NULL}};
 static const char *CL_KEYS[] = {"states.heating.gradient", "states.heating.bed_gradient", "states.printing.tool_colors"};
 static const int CL_LO[] = {2, 2, 4}, CL_HI[] = {6, 6, 4};
 
@@ -260,7 +276,7 @@ static Json *sanitize(const Json *raw, const Json *def, const char *path)
                 arr->len--;
             }
             jset(out, key, arr);
-        } else if (in_list(where, CH_KEYS, 7, &ix)) {
+        } else if (in_list(where, CH_KEYS, 8, &ix)) {
             int ok = 0, q;
             if (val->t == J_STR)
                 for (q = 0; CH_VALS[ix][q]; q++)
@@ -601,6 +617,10 @@ static struct {
     Frame out;
     int has_idle_since;
     double idle_since;
+    int heat_done;             /* printing: target reached once, temperature analysis off until not printing */
+    double heat_done_ext_g, heat_done_bed_g;   /* targets when it was reached (a raised target re-opens it) */
+    int heat_idle_ready;       /* outside printing: last heating check said ready (hysteresis) */
+    double heat_sig;           /* targets seen when heat_idle_ready was set */
     int kl_ready;              /* Klipper considered ready (after hysteresis) */
     double kl_ready_since;     /* ready continuously since (0 = not ready now) */
     double kl_lost_since;      /* not ready continuously since (0 = ready now) */
@@ -706,23 +726,29 @@ static double heat_progress(const char *name, double temp, double target)
 }
 
 /* returns 0 none, 1 hotend, 2 bed, 3 ready */
-static int engine_heating(const Status *s, double *p)
+/* Heating check: only the mounted tool (active extruder) and, if enabled, the bed.
+ * A heater is "heating" while it is below target - tol_c (default 5 C).
+ * hold_ready: a heater already considered ready leaves it only 5 C further down (idle hysteresis).
+ * Returns 1 hotend heating, 2 bed heating, 3 all at temperature, 0 nothing heating. */
+static int engine_heating(const Status *s, double *p, int hold_ready)
 {
-    int bed_on = gb(cfg_sec("states.heating"), "bed_enabled");
-    int k, best = -1, any_hot = 0;
-    double bestp = 0;
+    const Json *h = cfg_sec("states.heating");
+    int bed_on = gb(h, "bed_enabled");
+    double tol = gn(h, "tol_c") > 0 ? gn(h, "tol_c") : 5.0, slack = hold_ready ? 5.0 : 0.0;
+    int k, act = -1, any_hot = 0;
+    for (k = 0; k < s->next; k++) if (!strcmp(s->ext[k].name, s->active_extruder)) act = k;
     for (k = 0; k < s->next; k++) {
+        if (act >= 0 && k != act) continue;   /* only the mounted tool drives the LEDs */
         if (s->ext[k].g > 0) {
             any_hot = 1;
-            if (s->ext[k].t < s->ext[k].g - HEAT_TOL) {
-                double hp = heat_progress(s->ext[k].name, s->ext[k].t, s->ext[k].g);
-                if (best < 0 || hp < bestp) { best = k; bestp = hp; }
+            if (s->ext[k].t < s->ext[k].g - tol - slack) {
+                *p = heat_progress(s->ext[k].name, s->ext[k].t, s->ext[k].g);
+                return 1;
             }
         }
     }
-    if (best >= 0) { *p = bestp; return 1; }
     if (bed_on && s->bed_g > 0) {
-        if (s->bed_t < s->bed_g - HEAT_TOL) {
+        if (s->bed_t < s->bed_g - tol - slack) {
             *p = heat_progress("heater_bed", s->bed_t, s->bed_g);
             return 2;
         }
@@ -744,14 +770,25 @@ static int state_enabled(const char *name)
 }
 
 static char kl_last[16] = "idle";   /* last state shown, kept during short Klipper drops */
+static Info kl_last_info;           /* ...and how it was drawn (progress, heating kind, cooldown level) */
 static int kl_grace;
 
 static void decide_inner(double now, char *state, Info *info);
 static void decide(double now, char *state, Info *info)
 {
+    static char logged[16];
     kl_grace = 0;
     decide_inner(now, state, info);
-    if (!kl_grace && !E.ov_on) snprintf(kl_last, sizeof(kl_last), "%s", state);
+    if (!kl_grace && !E.ov_on) {
+        snprintf(kl_last, sizeof(kl_last), "%s", state);
+        kl_last_info = *info;
+    }
+    if (strcmp(logged, state) != 0) {   /* activity log: one line per state change, with why */
+        WLA("state %s -> %s (moonraker %s, klippy %s, print %s, filament %.1f%s%s)", logged[0] ? logged : "-", state,
+            E.status.connected ? "ok" : "down", E.status.klippy, E.status.print_state, E.status.filament_used,
+            E.ov_on ? ", test" : "", kl_grace ? ", short Klipper drop ignored" : "");
+        snprintf(logged, sizeof(logged), "%s", state);
+    }
 }
 
 static void decide_inner(double now, char *state, Info *info)
@@ -761,7 +798,7 @@ static void decide_inner(double now, char *state, Info *info)
     const char *ps;
     int preprint;
     memset(info, 0, sizeof(*info));
-    if (E.ov_on && now >= E.ov.until) E.ov_on = 0;
+    if (E.ov_on && now >= E.ov.until) { E.ov_on = 0; WLA("test finished"); }
     if (E.ov_on) {
         double progress = E.ov.has_p ? E.ov.p : fmod(now - E.ov.start, 8.0) / 8.0;
         const char *name = E.ov.state;
@@ -788,16 +825,26 @@ static void decide_inner(double now, char *state, Info *info)
            before going back to "waiting" (states.klipper_ok.stable_s / states.klipper_wait.lost_s); in between the previous state is kept, so nothing flashes. */
         int ready = s->connected && (!strcmp(s->klippy, "ready") || !strcmp(s->klippy, "shutdown") ||
                                      !strcmp(s->klippy, "error"));
-        if (ready) { E.kl_lost_since = 0; if (E.kl_ready_since <= 0) E.kl_ready_since = now; }
-        else { E.kl_ready_since = 0; if (E.kl_lost_since <= 0) E.kl_lost_since = now; }
+        if (ready) {
+            if (E.kl_lost_since > 0) WLD("klipper ready again after %.1f s", now - E.kl_lost_since);
+            E.kl_lost_since = 0;
+            if (E.kl_ready_since <= 0) E.kl_ready_since = now;
+        } else {
+            if (E.kl_ready_since > 0) WLD("klipper not ready after %.1f s ready (moonraker %s, klippy %s)", now - E.kl_ready_since,
+                                          s->connected ? "ok" : "down", s->klippy);
+            E.kl_ready_since = 0;
+            if (E.kl_lost_since <= 0) E.kl_lost_since = now;
+        }
         if (E.kl_ready) {
             if (!ready && now - E.kl_lost_since >= gn(cfg_sec("states.klipper_wait"), "lost_s")) {   /* really gone */
                 E.kl_ready = 0;
+                WLD("klipper counted as lost (down for %.1f s)", now - E.kl_lost_since);
                 E.kl_wait_since = now;
                 E.kl_ok_until = 0;
             }
         } else if (ready && now - E.kl_ready_since >= gn(cfg_sec("states.klipper_ok"), "stable_s")) {   /* really back */
             E.kl_ready = 1;
+            WLD("klipper counted as connected (stable for %.1f s)", now - E.kl_ready_since);
             /* "connected" effect only after a real wait (not a plugin restart with Klipper already up) */
             if (E.kl_wait_since > 0 && now - E.kl_wait_since >= gn(cfg_sec("states.klipper_ok"), "stable_s") + 1.0 && !strcmp(s->klippy, "ready"))
                 E.kl_ok_until = now + gn(cfg_sec("states.klipper_ok"), "duration_s");
@@ -809,7 +856,10 @@ static void decide_inner(double now, char *state, Info *info)
             return;
         }
         if (!ready) {   /* short drop while connected: keep what we were showing */
+            /* same state AND same drawing data: before, the state was kept but progress / heating level / cooldown
+               level fell back to 0 for that moment, so the bar went empty = the short dark flash */
             snprintf(state, 16, "%s", kl_last);
+            *info = kl_last_info;
             kl_grace = 1;
             return;
         }
@@ -845,9 +895,27 @@ static void decide_inner(double now, char *state, Info *info)
         return;
     }
     {
-        int heat = 0;
-        double hp = 0;
-        if (!strcmp(ps, "printing") || gb(jget(states, "heating"), "idle_heating")) heat = engine_heating(s, &hp);
+        int heat = 0, printing = !strcmp(ps, "printing");
+        double hp = 0, sig = s->bed_g, ext_g = 0, tol = gn(jget(states, "heating"), "tol_c");
+        int k;
+        for (k = 0; k < s->next; k++) if (!strcmp(s->ext[k].name, s->active_extruder)) ext_g = s->ext[k].g;
+        sig += ext_g * 1000.0;
+        if (!printing && E.heat_done) WLD("heating check back on (print %s)", ps);
+        if (!printing) E.heat_done = 0;   /* paused / complete / cancelled / standby: analysis back on */
+        /* staged print start (tool at target-100, then full target): a target raised by more than the
+           tolerance is a new, wanted heating step, not a flicker */
+        if (E.heat_done && (ext_g > E.heat_done_ext_g + tol || s->bed_g > E.heat_done_bed_g + tol)) {
+            WLD("target raised (tool %.0f->%.0f, bed %.0f->%.0f): heating check back on", E.heat_done_ext_g, ext_g, E.heat_done_bed_g, s->bed_g);
+            E.heat_done = 0;
+        }
+        if (printing && E.heat_done) { snprintf(state, 16, "ready"); return; }   /* reached once: no more checks */
+        if (printing) heat = engine_heating(s, &hp, 0);
+        else if (gb(jget(states, "heating"), "idle_heating")) {
+            if (sig != E.heat_sig) E.heat_idle_ready = 0;   /* new target: start over */
+            heat = engine_heating(s, &hp, E.heat_idle_ready);
+            E.heat_idle_ready = heat == 3;
+            E.heat_sig = sig;
+        }
         if (heat == 1 || heat == 2) {
             snprintf(state, 16, "heating");
             snprintf(info->kind, sizeof(info->kind), "%s", heat == 1 ? "hotend" : "bed");
@@ -855,7 +923,14 @@ static void decide_inner(double now, char *state, Info *info)
             info->p = hp;
             return;
         }
-        if (heat == 3) { snprintf(state, 16, "ready"); return; }
+        if (heat == 3) {
+            if (printing) {
+                E.heat_done = 1; E.heat_done_ext_g = ext_g; E.heat_done_bed_g = s->bed_g;
+                WLD("temperatures reached (tool %.0f, bed %.0f): heating check off until the print stops", ext_g, s->bed_g);
+            }
+            snprintf(state, 16, "ready");
+            return;
+        }
     }
     if (!strcmp(ps, "printing")) {
         snprintf(state, 16, "printing");
@@ -874,16 +949,20 @@ static void decide_inner(double now, char *state, Info *info)
             if (k == 0 || s->ext[k].t > hottest) hottest = s->ext[k].t;
             if (s->ext[k].g > 0) targets = 1;
         }
-        if (!targets && hottest > low) {
+        /* hysteresis: enter above low_temp, leave only 3 C below it, so a tool hovering at the threshold does not
+           flip cooldown <-> idle */
+        if (!targets && (hottest > low || (E.cooling && hottest > low - 3.0))) {
             if (!E.cooling) {
+                WLD("cooldown on (hottest %.1f C)", hottest);
                 E.cooling = 1;
                 E.cool_peak = hottest > low + 10.0 ? hottest : low + 10.0;
             }
             if (hottest > E.cool_peak) E.cool_peak = hottest;
             snprintf(state, 16, "cooldown");
-            info->norm = (hottest - low) / (E.cool_peak - low);
+            info->norm = clamp01((hottest - low) / (E.cool_peak - low));
             return;
         }
+        if (E.cooling) WLD("cooldown off (hottest %.1f C)", hottest);
         E.cooling = 0;
     }
     snprintf(state, 16, "idle");
@@ -1616,7 +1695,13 @@ static void link_url(const char *ip, int v6, const char *path, SB *u)
     sb_addf(u, v6 ? "http://[%s]%s" : "http://%s%s", ip, path);
 }
 
+static Json *link_fetch_path(Link *l, const char *host, const char *path, int timeout, char *err, size_t esz);
 static Json *link_fetch_info(Link *l, const char *host, int timeout, char *err, size_t esz)
+{
+    return link_fetch_path(l, host, "/json/info", timeout, err, esz);
+}
+
+static Json *link_fetch_path(Link *l, const char *host, const char *path, int timeout, char *err, size_t esz)
 {
     char ip[64];
     int v6;
@@ -1628,7 +1713,7 @@ static Json *link_fetch_info(Link *l, const char *host, int timeout, char *err, 
         return NULL;
     }
     sb_init(&u);
-    link_url(ip, v6, "/json/info", &u);
+    link_url(ip, v6, path, &u);
     if (http_request("GET", u.p, NULL, NULL, 0, timeout, 1024 * 1024, &r) != 0) {
         snprintf(err, esz, "%s", r.err);
     } else if (r.status < 200 || r.status >= 300) {
@@ -1752,6 +1837,18 @@ static void engine_set_detected(int n)
     E.detected_leds = n;
 }
 
+static void log_level_apply(void)
+{
+    static const char *names[] = {"off", "activity", "debug", "verbose"};
+    const char *v = gs(CFG, "log_level");
+    int k, lv = 0, old = LOGLV;
+    for (k = 0; k < 4; k++) if (!strcmp(v, names[k])) lv = k;
+    if (lv == old) return;
+    LOGLV = lv > old ? lv : old;   /* log the change itself at the higher of the two levels */
+    wlog("activity log: %s -> %s", names[old], names[lv]);
+    LOGLV = lv;
+}
+
 static void daemon_set_config(const Json *raw)
 {
     Json *nw = sanitize(raw, DEFAULTS, ""), *old;
@@ -1762,6 +1859,8 @@ static void daemon_set_config(const Json *raw)
     old = CFG;
     CFG = nw;
     json_free(old);
+    log_level_apply();
+    WLA("settings saved");
     if (strcmp(gs(jget(CFG, "wled"), "host"), oldhost) != 0) {
         json_free(winfo);
         winfo = NULL;
@@ -1769,7 +1868,7 @@ static void daemon_set_config(const Json *raw)
         last_info = 0.0;
         engine_set_detected(0);
     }
-    applied_power = applied_master = -1;
+    /* no forced re-post of on/brightness here: every save made WLED flash (master changes are caught anyway) */
     custom_reload();
     pthread_mutex_unlock(&G);
     wake_up();
@@ -1900,19 +1999,53 @@ static void update_chamber_led(const Status *st, double now)
 
 /* ----- worker threads */
 
+static void poll_log(const Status *a, const Status *b)
+{
+    double ea = 0, eb = 0, ta = 0, tb = 0;
+    int k;
+    for (k = 0; k < a->next; k++) if (!strcmp(a->ext[k].name, a->active_extruder)) { ea = a->ext[k].g; ta = a->ext[k].t; }
+    for (k = 0; k < b->next; k++) if (!strcmp(b->ext[k].name, b->active_extruder)) { eb = b->ext[k].g; tb = b->ext[k].t; }
+    if (a->connected != b->connected) wlog("moonraker %s", b->connected ? "answering" : "not answering");
+    if (strcmp(a->klippy, b->klippy)) wlog("klippy %s -> %s", a->klippy, b->klippy);
+    if (strcmp(a->print_state, b->print_state)) wlog("print %s -> %s", a->print_state, b->print_state);
+    if (strcmp(a->active_extruder, b->active_extruder)) wlog("active tool %s -> %s", a->active_extruder, b->active_extruder);
+    if (ea != eb || a->bed_g != b->bed_g) wlog("targets: tool %.0f, bed %.0f", eb, b->bed_g);
+    WLV("poll: moonraker %s, klippy %s, print %s, %s %.1f/%.0f, bed %.1f/%.0f, filament %.1f, progress %.3f",
+        b->connected ? "ok" : "down", b->klippy, b->print_state, b->active_extruder, tb, eb, b->bed_t, b->bed_g,
+        b->filament_used, b->progress);
+    (void)ta;
+}
+
+static Status last_good;
+static double last_good_at;
+
 static void *poll_loop(void *arg)
 {
     (void)arg;
     while (!stopping) {
         Status st;
         int ms;
+        Status show;
+        double now;
         moon_fetch(&st);
+        now = mono();
         pthread_mutex_lock(&G);
+        if (LOGLV >= 2) poll_log(&moon_status, &st);
         moon_status = st;
+        /* a single failed poll used to hand the engine an empty status (progress 0, temperatures 0, no position):
+           the state was kept by the Klipper hysteresis, but for one frame the bar/heating drew empty = a dark flash.
+           For as long as the hysteresis keeps the state, keep drawing from the last good data. */
+        show = st;
+        if (st.connected) { last_good = st; last_good_at = now; }
+        else if (last_good_at > 0 && now - last_good_at <= gn(cfg_sec("states.klipper_wait"), "lost_s") + 1.0) {
+            show = last_good;
+            show.connected = 0;   /* still counts as "not answering" for the hysteresis */
+            WLD("poll failed: drawing from data %.1f s old", now - last_good_at);
+        }
         pthread_mutex_unlock(&G);
-        update_chamber_led(&st, mono());
+        update_chamber_led(&st, now);
         pthread_mutex_lock(&G);
-        engine_update_status(&st);
+        engine_update_status(&show);
         ms = poll_interval_ms();
         pthread_mutex_unlock(&G);
         sleep_s(ms / 1000.0);
@@ -1959,6 +2092,7 @@ static void *control_loop(void *arg)
                 engine_set_detected((int)c);
             } else {
                 if (info_ok) wlog("WLED unreachable: %s", err);
+                else WLD("WLED still unreachable: %s", err);
                 resolver_forget(&LINK.res);   /* maybe a new DHCP address: look the name up again */
                 info_ok = 0;
                 last_info = now - INFO_EVERY + 2.0;
@@ -1972,9 +2106,24 @@ static void *control_loop(void *arg)
         if (mono() < wl_prev_until) continue;
         if (power != applied_power || (power && master != applied_master)) {
             char body[100];
-            if (power) snprintf(body, sizeof(body), "{\"on\": true, \"bri\": %d, \"lor\": 0}", master);
+            Json *ws = link_fetch_path(&LINK, host, "/json/state", 3, err, sizeof(err));
+            if (ws) {   /* WLED already as wanted (plugin restart, reconnect): touching it makes the strip flash */
+                const Json *on = jget(ws, "on");
+                double bri = -1;
+                int is_on = on && on->t == J_BOOL && on->b;
+                if (jget(ws, "bri")) jnum(jget(ws, "bri"), &bri);
+                json_free(ws);
+                if (is_on == power && (!power || (int)bri == master)) {
+                    WLD("WLED already %s%s: nothing sent", power ? "on" : "off", power ? " at the right brightness" : "");
+                    applied_power = power;
+                    if (power) applied_master = master;
+                    continue;
+                }
+            }
+            if (power) snprintf(body, sizeof(body), "{\"on\": true, \"bri\": %d, \"lor\": 0, \"tt\": 0}", master);
             else snprintf(body, sizeof(body), "{\"on\": false}");
             if (link_post_state(&LINK, host, body, err, sizeof(err)) == 0) {
+                WLA("WLED %s%s", power ? "on" : "off", power ? "" : " (state with no light, or turned off by hand)");
                 applied_power = power;
                 if (power) applied_master = master;
             } else {
@@ -2023,8 +2172,26 @@ static void *render_loop(void *arg)
             unsigned char *payload = malloc((size_t)out.n * 3 + 1);
             size_t len = to_bytes(&out, payload);
             double now = mono();
+            if (LOGLV >= 2) {   /* dips: total light falling by more than 40% in one frame (a whole-strip flash), or the
+                                   number of LEDs changing; logged with the state so a flash can be matched to its cause */
+                static double prev_sum = -1;
+                static int prev_n = -1;
+                double sum = 0;
+                size_t q;
+                for (q = 0; q < len; q++) sum += payload[q];
+                if (prev_n >= 0 && prev_n != out.n) WLD("frame size %d -> %d LEDs (state %s)", prev_n, out.n, state);
+                if (prev_sum > 30.0 * out.n && sum < prev_sum * 0.6)
+                    WLD("frame dip: light %.0f%% -> %.0f%% (state %s, %d LEDs)", prev_sum * 100.0 / (765.0 * out.n),
+                        sum * 100.0 / (765.0 * out.n), state, out.n);
+                else if (prev_sum >= 0 && sum > 30.0 * out.n && prev_sum < sum * 0.6)
+                    WLD("frame back up: light %.0f%% -> %.0f%% (state %s)", prev_sum * 100.0 / (765.0 * out.n),
+                        sum * 100.0 / (765.0 * out.n), state);
+                prev_sum = sum;
+                prev_n = out.n;
+            }
+            if (LOGLV >= 2 && last_send > 0 && now - last_send > 0.6) WLD("stream gap: nothing sent for %.1f s", now - last_send);
             if (!last_payload || len != last_len || memcmp(payload, last_payload, len) != 0 || now - last_send >= 0.25) {
-                link_send(&LINK, host, port, &out, offset);
+                if (!link_send(&LINK, host, port, &out, offset)) WLD("frame not sent to %s (address or network error)", host);
                 free(last_payload);
                 last_payload = payload;
                 last_len = len;
@@ -2431,6 +2598,7 @@ static void handle_post(Req *rq)
     } else if (!strcmp(path, "/api/wled/preview/stop")) {
         Json *r = jobj();
         pthread_mutex_lock(&G);
+        if (mono() < wl_prev_until) WLA("WLED effect test stopped");
         wl_prev_until = 0;
         pthread_mutex_unlock(&G);
         wake_up();
@@ -2520,6 +2688,7 @@ static void handle_post(Req *rq)
         }
         E.ov.start = mono();
         E.ov.until = E.ov.start + seconds;
+        WLA("test %s for %.0f s", state, seconds);
         pthread_mutex_unlock(&G);
         {
             Json *r = jobj();
@@ -2550,6 +2719,7 @@ static void handle_post(Req *rq)
     } else if (!strcmp(path, "/api/test/stop")) {
         Json *r = jobj();
         pthread_mutex_lock(&G);
+        if (E.ov_on) WLA("test stopped");
         E.ov_on = 0;
         pthread_mutex_unlock(&G);
         jset(r, "ok", jbool(1));
@@ -2661,6 +2831,7 @@ int main(int argc, char **argv)
         }
     }
     CFG = load_config();
+    log_level_apply();
     custom_reload();
     status_init(&E.status);
     status_init(&moon_status);

@@ -85,9 +85,13 @@ def install(cfg_dir, url):
     printer = os.path.join(cfg_dir, "printer.cfg")
     if not os.path.isfile(printer):
         raise SystemExit("printer.cfg not found in " + cfg_dir)
-    text = BLOCK_RE.sub("\n", read(my)).rstrip("\n")
+    old_my = read(my)
+    text = BLOCK_RE.sub("\n", old_my).rstrip("\n")
     block = "%s\n%s%s\n" % (BEGIN, TEMPLATE.replace("@URL@", url), END)
-    write(my, (text + "\n\n" if text else "") + block)
+    new_my = (text + "\n\n" if text else "") + block
+    changed = new_my != old_my
+    if changed:
+        write(my, new_my)
     lines = read(printer).splitlines(True)
     if not any(INC_RE.match(l.rstrip("\r\n")) for l in lines):
         idx = next((i for i, l in enumerate(lines) if "SAVE_CONFIG" in l), None)
@@ -98,7 +102,11 @@ def install(cfg_dir, url):
         else:
             lines.insert(idx, "[include my-printer.cfg]\n\n")
         write(printer, "".join(lines))
+        changed = True
         print("Added [include my-printer.cfg] to printer.cfg.")
+    if not changed:
+        print("WLED macros already up to date in my-printer.cfg: Klipper not restarted.")
+        return
     print("WLED macros installed in my-printer.cfg (%s)." % url)
     restart_klipper()
 

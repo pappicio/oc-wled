@@ -32,6 +32,11 @@ Once WLED is on the network, everything else (IP, name, LED count, data pin, pow
 ## Effects
 
 - **Heating**: white → red gradient as the hotend approaches its target temperature (bed: white → orange).
+  Only the mounted tool (active extruder) and the bed count. A heater is heating while it is below
+  `target − tolerance` (5 °C by default, setting *Temperature tolerance*). Once the target is reached during a
+  print, temperatures are no longer checked until the print is paused, ends or is cancelled, so small swings around
+  the target never flash the strip; a target raised by more than the tolerance (staged print start) starts a new
+  heating step. Outside prints, a heater that is ready goes back to heating only 5 °C further below.
 - **Ready**: soft breathing colour when the printer reaches the target temperature.
 - **Printing**: live carriage tracking with a bright moving highlight, configurable background and glow width.
 - **Carriage progress**: carriage-based progress effect.
@@ -195,6 +200,23 @@ with 234 LEDs or with 64.
 Every state has an **Effect enabled** checkbox.
 
 When disabled, the effect is greyed out and the strip can either remain off (**Strip off**) or display a fixed colour at the selected brightness.
+
+## Activity log
+
+**Advanced → Activity log** chooses how much the daemon writes to its log (in `/tmp`, collected by oc-plugin). It applies as soon as the settings are saved.
+
+| Level | What is written |
+| --- | --- |
+| Off (default) | Startup, WLED connected/unreachable, errors: same as before |
+| Activity | Plus every effect change with the reason (Moonraker, klippy, print state), WLED on/off, tests |
+| Debug | Plus Moonraker/klippy changes, Klipper hysteresis, heating latch and cooldown, frames that go dark or bright at once, frames not sent |
+| Verbose | Plus one line per Moonraker poll (temperatures, targets, progress): big log, use it only for a short time |
+
+Lines get a timestamp (to the tenth of a second) when the log is not off. To read it on the printer:
+
+```
+grep 'OpenCreator WLED' /tmp/*wled*.log | tail -40
+```
 
 ## Power and brightness
 
