@@ -1,0 +1,22 @@
+{
+  "format": "oc-wled-effect/1",
+  "name": "BPM",
+  "author": "WLED",
+  "position": "wled",
+  "description": "Effetto in stile WLED, riscritto per OpenCreator WLED.",
+  "duration_s": 8,
+  "layers": [
+    {
+      "type": "wled",
+      "fx": "bpm",
+      "sx": 100,
+      "ix": 100,
+      "colors": [
+        "#ff0040",
+        "#ffa000",
+        "#00ff80",
+        "#0040ff"
+      ]
+    }
+  ]
+}

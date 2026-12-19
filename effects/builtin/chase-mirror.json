@@ -1,7 +1,8 @@
 {
   "format": "oc-wled-effect/1",
   "name": "Chase (X1 and X2 mirrored)",
-  "author": "OpenCreator",
+  "author": "pappicio",
+  "position": "builtin",
   "description": "X1 runs right to left while X2 runs left to right, then they swap (needs the 3 virtual segments).",
   "duration_s": 4,
   "layers": [

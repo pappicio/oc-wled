@@ -1,7 +1,8 @@
 {
   "format": "oc-wled-effect/1",
   "name": "Luci da teatro",
-  "author": "OpenCreator",
+  "author": "pappicio",
+  "position": "builtin",
   "description": "Luci a passo che scorrono.",
   "duration_s": 6,
   "layers": [

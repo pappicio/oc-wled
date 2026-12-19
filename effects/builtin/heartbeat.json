@@ -1,7 +1,8 @@
 {
   "format": "oc-wled-effect/1",
   "name": "Battito",
-  "author": "OpenCreator",
+  "author": "pappicio",
+  "position": "builtin",
   "description": "Doppio battito rosso.",
   "duration_s": 4,
   "layers": [

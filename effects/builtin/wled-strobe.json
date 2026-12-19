@@ -1,0 +1,20 @@
+{
+  "format": "oc-wled-effect/1",
+  "name": "Strobe",
+  "author": "WLED",
+  "position": "wled",
+  "description": "Effetto in stile WLED, riscritto per OpenCreator WLED.",
+  "duration_s": 8,
+  "layers": [
+    {
+      "type": "wled",
+      "fx": "strobe",
+      "sx": 80,
+      "ix": 20,
+      "colors": [
+        "#ffffff",
+        "#000000"
+      ]
+    }
+  ]
+}

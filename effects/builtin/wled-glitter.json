@@ -1,0 +1,19 @@
+{
+  "format": "oc-wled-effect/1",
+  "name": "Glitter",
+  "author": "WLED",
+  "position": "wled",
+  "description": "Effetto in stile WLED, riscritto per OpenCreator WLED.",
+  "duration_s": 8,
+  "layers": [
+    {
+      "type": "wled",
+      "fx": "glitter",
+      "sx": 120,
+      "ix": 60,
+      "colors": [
+        "#ffffff"
+      ]
+    }
+  ]
+}

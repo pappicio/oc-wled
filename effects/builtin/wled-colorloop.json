@@ -1,0 +1,19 @@
+{
+  "format": "oc-wled-effect/1",
+  "name": "Colorloop",
+  "author": "WLED",
+  "position": "wled",
+  "description": "Effetto in stile WLED, riscritto per OpenCreator WLED.",
+  "duration_s": 8,
+  "layers": [
+    {
+      "type": "wled",
+      "fx": "colorloop",
+      "sx": 100,
+      "ix": 255,
+      "colors": [
+        "#ffffff"
+      ]
+    }
+  ]
+}

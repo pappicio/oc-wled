@@ -1,7 +1,8 @@
 {
   "format": "oc-wled-effect/1",
   "name": "Cielo stellato",
-  "author": "OpenCreator",
+  "author": "pappicio",
+  "position": "builtin",
   "description": "Punti che si accendono e spengono piano.",
   "duration_s": 8,
   "layers": [

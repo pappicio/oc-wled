@@ -32,6 +32,8 @@ static void effects_scan(Json *arr, const char *dir, char prefix, int builtin)
         jset(m, "id", jstr(id));
         jset(m, "name", jstr(gs(ef, "name")));
         jset(m, "author", jstr(gs(ef, "author")));
+        /* only effects shipped with the plugin can be builtin / wled; anything in the user folder is custom */
+        jset(m, "position", jstr(builtin ? (!strcmp(gs(ef, "position"), "wled") ? "wled" : "builtin") : "custom"));
         jset(m, "description", jstr(gs(ef, "description")));
         jset(m, "builtin", jbool(builtin));
         jset(m, "uses", json_dup(jget(ef, "uses")));
@@ -114,6 +116,7 @@ static void api_effects_save(Req *rq, const Json *data)
     size_t len;
     int builtin = 0, is_new = 1;
     ef = effect_validate(ej, err, sizeof(err));
+    if (ef) jset(ef, "position", jstr("custom"));   /* saved by a user: always custom */
     if (!ef) { send_err(rq, 400, err); return; }
     if (ij && ij->t == J_STR && ij->s[0]) {
         if (!eid_path(ij->s, path, sizeof(path), &builtin)) { json_free(ef); send_err(rq, 400, "invalid effect id"); return; }

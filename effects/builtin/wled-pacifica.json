@@ -1,0 +1,22 @@
+{
+  "format": "oc-wled-effect/1",
+  "name": "Pacifica",
+  "author": "WLED",
+  "position": "wled",
+  "description": "Effetto in stile WLED, riscritto per OpenCreator WLED.",
+  "duration_s": 8,
+  "layers": [
+    {
+      "type": "wled",
+      "fx": "pacifica",
+      "sx": 110,
+      "ix": 128,
+      "colors": [
+        "#000820",
+        "#003080",
+        "#0090c0",
+        "#20e0ff"
+      ]
+    }
+  ]
+}

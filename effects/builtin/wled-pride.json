@@ -1,0 +1,19 @@
+{
+  "format": "oc-wled-effect/1",
+  "name": "Pride 2015",
+  "author": "WLED",
+  "position": "wled",
+  "description": "Effetto in stile WLED, riscritto per OpenCreator WLED.",
+  "duration_s": 8,
+  "layers": [
+    {
+      "type": "wled",
+      "fx": "pride",
+      "sx": 110,
+      "ix": 100,
+      "colors": [
+        "#ffffff"
+      ]
+    }
+  ]
+}

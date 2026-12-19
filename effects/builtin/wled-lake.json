@@ -1,0 +1,21 @@
+{
+  "format": "oc-wled-effect/1",
+  "name": "Lake",
+  "author": "WLED",
+  "position": "wled",
+  "description": "Effetto in stile WLED, riscritto per OpenCreator WLED.",
+  "duration_s": 8,
+  "layers": [
+    {
+      "type": "wled",
+      "fx": "lake",
+      "sx": 110,
+      "ix": 128,
+      "colors": [
+        "#002080",
+        "#0080ff",
+        "#00ffd0"
+      ]
+    }
+  ]
+}

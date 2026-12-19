@@ -1,0 +1,20 @@
+{
+  "format": "oc-wled-effect/1",
+  "name": "Sinelon",
+  "author": "WLED",
+  "position": "wled",
+  "description": "Effetto in stile WLED, riscritto per OpenCreator WLED.",
+  "duration_s": 8,
+  "layers": [
+    {
+      "type": "wled",
+      "fx": "sinelon",
+      "sx": 120,
+      "ix": 100,
+      "colors": [
+        "#ff00ff",
+        "#00ffff"
+      ]
+    }
+  ]
+}

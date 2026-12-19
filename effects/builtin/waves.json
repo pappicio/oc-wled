@@ -1,7 +1,8 @@
 {
   "format": "oc-wled-effect/1",
   "name": "Onde marine",
-  "author": "OpenCreator",
+  "author": "pappicio",
+  "position": "builtin",
   "description": "Onde blu e turchesi che scorrono.",
   "duration_s": 8,
   "layers": [

@@ -1,0 +1,21 @@
+{
+  "format": "oc-wled-effect/1",
+  "name": "Dual Scan",
+  "author": "WLED",
+  "position": "wled",
+  "description": "Effetto in stile WLED, riscritto per OpenCreator WLED.",
+  "duration_s": 8,
+  "layers": [
+    {
+      "type": "wled",
+      "fx": "dual_scan",
+      "sx": 128,
+      "ix": 40,
+      "colors": [
+        "#ff0000",
+        "#000000",
+        "#0060ff"
+      ]
+    }
+  ]
+}

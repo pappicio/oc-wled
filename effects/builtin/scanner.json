@@ -1,7 +1,8 @@
 {
   "format": "oc-wled-effect/1",
   "name": "Scanner KITT",
-  "author": "OpenCreator",
+  "author": "pappicio",
+  "position": "builtin",
   "description": "Occhio rosso che va avanti e indietro con la scia.",
   "duration_s": 6,
   "layers": [

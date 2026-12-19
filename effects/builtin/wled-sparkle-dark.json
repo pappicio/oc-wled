@@ -1,0 +1,20 @@
+{
+  "format": "oc-wled-effect/1",
+  "name": "Sparkle Dark",
+  "author": "WLED",
+  "position": "wled",
+  "description": "Effetto in stile WLED, riscritto per OpenCreator WLED.",
+  "duration_s": 8,
+  "layers": [
+    {
+      "type": "wled",
+      "fx": "sparkle_dark",
+      "sx": 160,
+      "ix": 60,
+      "colors": [
+        "#ffa000",
+        "#000000"
+      ]
+    }
+  ]
+}

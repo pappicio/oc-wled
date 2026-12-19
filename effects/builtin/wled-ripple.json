@@ -1,0 +1,21 @@
+{
+  "format": "oc-wled-effect/1",
+  "name": "Ripple",
+  "author": "WLED",
+  "position": "wled",
+  "description": "Effetto in stile WLED, riscritto per OpenCreator WLED.",
+  "duration_s": 8,
+  "layers": [
+    {
+      "type": "wled",
+      "fx": "ripple",
+      "sx": 120,
+      "ix": 140,
+      "colors": [
+        "#00c0ff",
+        "#0040ff",
+        "#80ffff"
+      ]
+    }
+  ]
+}

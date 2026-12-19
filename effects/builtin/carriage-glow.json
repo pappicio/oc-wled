@@ -1,7 +1,8 @@
 {
   "format": "oc-wled-effect/1",
   "name": "Carriage glow (3 segments)",
-  "author": "OpenCreator",
+  "author": "pappicio",
+  "position": "builtin",
   "description": "Dim background with a glow following the carriage: X1 and X2 follow X, the centre follows Y. Respects max travel and offsets.",
   "duration_s": 6,
   "layers": [

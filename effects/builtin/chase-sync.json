@@ -1,7 +1,8 @@
 {
   "format": "oc-wled-effect/1",
   "name": "Chase (X1 + X2 in step)",
-  "author": "OpenCreator",
+  "author": "pappicio",
+  "position": "builtin",
   "description": "A comet runs along X1 and X2 in the same physical direction (needs the 3 virtual segments).",
   "duration_s": 4,
   "layers": [

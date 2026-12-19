@@ -1,7 +1,8 @@
 {
   "format": "oc-wled-effect/1",
   "name": "Ping-pong",
-  "author": "OpenCreator",
+  "author": "pappicio",
+  "position": "builtin",
   "description": "A single bright dot bouncing along the strip.",
   "duration_s": 3,
   "layers": [

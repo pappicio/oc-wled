@@ -1,3 +1,5 @@
+> Build: see README.md (`make clean && make CROSS_COMPILE=...`, binary in `scripts/oc-wled`). The notes below about `build-mips.sh` / `bin/oc-wled-native` are historical.
+
 # Native C backend
 
 The runtime service is now implemented in C. `scripts/start.sh` launches only

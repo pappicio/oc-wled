@@ -1,0 +1,21 @@
+{
+  "format": "oc-wled-effect/1",
+  "name": "Popcorn",
+  "author": "WLED",
+  "position": "wled",
+  "description": "Effetto in stile WLED, riscritto per OpenCreator WLED.",
+  "duration_s": 8,
+  "layers": [
+    {
+      "type": "wled",
+      "fx": "popcorn",
+      "sx": 140,
+      "ix": 140,
+      "colors": [
+        "#ff4000",
+        "#ffd000",
+        "#ffffff"
+      ]
+    }
+  ]
+}

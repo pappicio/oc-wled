@@ -1,7 +1,8 @@
 {
   "format": "oc-wled-effect/1",
   "name": "Rainbow",
-  "author": "OpenCreator",
+  "author": "pappicio",
+  "position": "builtin",
   "description": "Classic rainbow sliding along the strip.",
   "duration_s": 6,
   "layers": [

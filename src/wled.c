@@ -23,7 +23,7 @@
 #include "json.h"
 #include "util.h"
 
-#define VERSION "0.4.0"
+#define VERSION "0.5.0"
 #define MAX_BODY (64 * 1024)
 #define INFO_EVERY 15.0
 #define FADE_S 0.5
@@ -618,6 +618,21 @@ static int engine_n(void)
     if (E.detected_leds > 0) {
         long v = E.detected_leds - (long)gn(w, "offset");
         return (int)(v > 1 ? v : 1);
+    }
+    {   /* no WLED answering (e.g. simulator): use the end of the farthest enabled segment */
+        const Json *pr = cfg_sec("states.printing"), *sg = jget(pr, "segments");
+        static const char *names[] = {"x1", "y", "x2"};
+        long end = 0;
+        int k;
+        if (gb(pr, "segments_enabled") && sg)
+            for (k = 0; k < 3; k++) {
+                const Json *z = jget(sg, names[k]);
+                if (z && gb(z, "enabled")) {
+                    long e = (long)gn(z, "start") + (long)gn(z, "count");
+                    if (e > end) end = e;
+                }
+            }
+        if (end > 0 && end <= 2000) return (int)end;
     }
     return DEFAULT_LEDS;
 }
