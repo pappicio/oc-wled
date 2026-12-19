@@ -1,7 +1,7 @@
 {
   "format": "oc-wled-effect/1",
   "name": "Sparkle",
-  "author": "WLED",
+  "author": "",
   "position": "wled",
   "description": "Effetto in stile WLED, riscritto per OpenCreator WLED.",
   "duration_s": 8,
