@@ -264,7 +264,7 @@ Rebuild for the printer afterwards with `make clean` and the Ingenic `CROSS_COMP
 
 ## Credits and legal notice
 
-The effects in the **WLED** list (`"position": "wled"`, `"author": "WLED"`) are inspired by the effects of the
+The effects in the **WLED** list (`"position": "wled"`,) are inspired by the effects of the
 [WLED](https://github.com/wled/WLED) project by Christian Schwinne and the WLED contributors. They were
 **written from scratch** for OpenCreator WLED: they contain no WLED code, only the names and the general look of
 the effects are taken. WLED is released under the [EUPL-1.2](https://github.com/wled/WLED/blob/main/LICENSE).
