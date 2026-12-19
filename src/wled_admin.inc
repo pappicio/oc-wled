@@ -396,6 +396,21 @@ static Json *wled_apply(const Json *data)
     jset(def, "ps", jint(BOOT_PRESET));
     jset(def, "on", jbool(1));
     jset(def, "bri", jint(bri));
+    {   /* brightness is handled by oc-wled: WLED automatic brightness limiter off (max current 0, global and per
+           output, as WLED itself does when the box is unticked) and global brightness factor 100 % */
+        Json *light;
+        if (led && led->t == J_OBJ) {
+            Json *ins = jget(led, "ins");
+            size_t k;
+            jset(led, "maxpwr", jint(0));
+            if (ins && ins->t == J_ARR)
+                for (k = 0; k < ins->len; k++)
+                    if (ins->items[k]->t == J_OBJ) jset(ins->items[k], "maxpwr", jint(0));
+        }
+        light = jget(cfg, "light");
+        if (!light || light->t != J_OBJ) { light = jobj(); jset(cfg, "light", light); }
+        jset(light, "scale-bri", jint(100));
+    }
     if (wa_post(host, "/json/cfg", cfg, err, sizeof(err)) != 0) { json_free(cfg); return wa_fail(err); }
     json_free(cfg);
 

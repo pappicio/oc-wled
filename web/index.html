@@ -138,8 +138,10 @@ body.fx-tab .zoom-control { display: none; }
 .fxbar .msg { color: var(--muted); font-size: 13px; } .fxbar .msg.bad { color: var(--bad); } .fxbar .msg.ok { color: var(--ok); } .fxbar .msg.dirty { color: var(--warn); }
 .fxpick { padding: 0 14px 10px; display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
 .fxpick select { flex: 1; min-width: 140px; }
-#fxed { margin-top: 16px; display: grid; grid-template-columns: 280px minmax(0, 1fr); gap: 14px; align-items: start; }
-@media (max-width: 860px) { #fxed { grid-template-columns: 1fr; } }
+#fxed { margin-top: 16px; display: grid; grid-template-columns: 460px minmax(0, 1fr); gap: 14px; align-items: start; }
+.fx-cols { display: grid; grid-template-columns: 1fr 1fr; align-items: start; }
+.fx-cols .fx-colw { border-left: 1px solid var(--line); }
+@media (max-width: 1000px) { #fxed { grid-template-columns: 1fr; } }
 .fx-side { padding-bottom: 10px; }
 .fx-side h3, .fx-main h3 { margin: 0; padding: 12px 14px 6px; font-size: 14px; }
 .fx-side .fx-actions { display: flex; gap: 8px; padding: 0 14px 10px; flex-wrap: wrap; }
@@ -222,7 +224,7 @@ const T = {
     "t.test_x": "Test X · X1 + X2", "t.test_y": "Test Y · segmento centrale", "t.test_diagonal": "Test diagonale · X + Y",
     "t.paused": "Prova pausa", "t.complete": "Prova fine stampa", "t.cancelled": "Prova annullata", "t.cooldown": "Prova raffreddamento", "t.error": "Prova errore", "t.idle": "Prova riposo",
     "c.wled": "Collegamento WLED", "c.heating": "Riscaldamento", "c.ready": "Temperatura raggiunta", "c.printing": "Stampa", "c.paused": "Pausa",
-    "c.complete": "Stampa finita", "c.cancelled": "Stampa annullata", "c.cooldown": "Raffreddamento", "c.error": "Errore", "c.idle": "A riposo", "c.klipper_wait": "Klipper non connesso", "c.klipper_ok": "Klipper connesso", "t.klipper_wait": "Prova attesa Klipper", "t.klipper_ok": "Prova Klipper connesso", "o.flash": "Lampeggio", "f.period_s_wait": "Velocità respiro (s)", "d.klipper_wait": "Finché Moonraker/Klipper non risponde (accensione, riavvio firmware). Resta finché Klipper non è pronto.", "d.klipper_ok": "Per qualche secondo quando Klipper diventa pronto, poi si passa a riposo.", "c.advanced": "Avanzate",
+    "c.complete": "Stampa finita", "c.cancelled": "Stampa annullata", "c.cooldown": "Raffreddamento", "c.error": "Errore", "c.idle": "A riposo", "f.lost_s": "Klipper giù da (s)", "h.lost_s": "Klipper deve restare non disponibile per questi secondi prima di tornare in attesa: un'interrogazione persa non cambia l'effetto.", "f.stable_s": "Klipper stabile da (s)", "h.stable_s": "Klipper deve restare pronto per questi secondi prima di dirlo connesso: evita lampi verdi durante l'avvio.", "c.klipper_wait": "Klipper non connesso", "c.klipper_ok": "Klipper connesso", "t.klipper_wait": "Prova attesa Klipper", "t.klipper_ok": "Prova Klipper connesso", "o.flash": "Lampeggio", "f.period_s_wait": "Velocità respiro (s)", "d.klipper_wait": "Finché Moonraker/Klipper non risponde (accensione, riavvio firmware). Resta finché Klipper non è pronto.", "d.klipper_ok": "Per qualche secondo quando Klipper diventa pronto, poi si passa a riposo.", "c.advanced": "Avanzate",
     "d.wled": "Indirizzo della strip e numero di LED. In WLED attiva Config → Sync → Receive UDP realtime.",
     "d.heating": "Prima del via: dal bianco al rosso mentre l'hotend sale verso il target (e arancio per il piatto).",
     "d.ready": "Tutti i riscaldatori al target, in attesa che parta la stampa.",
@@ -260,7 +262,7 @@ const T = {
     "t.test_x": "Test X · X1 + X2", "t.test_y": "Test Y · centre segment", "t.test_diagonal": "Diagonal test · X + Y",
     "t.paused": "Test paused", "t.complete": "Test complete", "t.cancelled": "Test cancelled", "t.cooldown": "Test cooldown", "t.error": "Test error", "t.idle": "Test idle",
     "c.wled": "WLED connection", "c.heating": "Heating", "c.ready": "Target reached", "c.printing": "Printing", "c.paused": "Paused",
-    "c.complete": "Print complete", "c.cancelled": "Print cancelled", "c.cooldown": "Cooldown", "c.error": "Error", "c.idle": "Idle", "c.klipper_wait": "Klipper not connected", "c.klipper_ok": "Klipper connected", "t.klipper_wait": "Test waiting for Klipper", "t.klipper_ok": "Test Klipper connected", "o.flash": "Flash", "f.period_s_wait": "Breathe speed (s)", "d.klipper_wait": "While Moonraker/Klipper is not answering (power-on, firmware restart). Stays until Klipper is ready.", "d.klipper_ok": "For a few seconds when Klipper becomes ready, then back to idle.", "c.advanced": "Advanced",
+    "c.complete": "Print complete", "c.cancelled": "Print cancelled", "c.cooldown": "Cooldown", "c.error": "Error", "c.idle": "Idle", "f.lost_s": "Klipper down for (s)", "h.lost_s": "Klipper must stay unavailable this long before going back to waiting: a missed poll does not change the effect.", "f.stable_s": "Klipper stable for (s)", "h.stable_s": "Klipper must stay ready this long before it counts as connected: avoids green flashes during boot.", "c.klipper_wait": "Klipper not connected", "c.klipper_ok": "Klipper connected", "t.klipper_wait": "Test waiting for Klipper", "t.klipper_ok": "Test Klipper connected", "o.flash": "Flash", "f.period_s_wait": "Breathe speed (s)", "d.klipper_wait": "While Moonraker/Klipper is not answering (power-on, firmware restart). Stays until Klipper is ready.", "d.klipper_ok": "For a few seconds when Klipper becomes ready, then back to idle.", "c.advanced": "Advanced",
     "d.wled": "Strip address and LED count. In WLED enable Config → Sync → Receive UDP realtime.",
     "d.heating": "Before the print: white to red as the hotend climbs to target (orange for the bed).",
     "d.ready": "All heaters at target, waiting for the print to start.",
@@ -302,13 +304,15 @@ const CARDS = [
     {p: "effect", t: "select", opts: ["breathe", "solid", "rainbow"], key: "f.effect"},
     {p: "color", t: "color", key: "f.color", when: c => c.states.klipper_wait.effect !== "rainbow"},
     {p: "brightness", t: "range", min: 1, max: 100, unit: "%", key: "f.brightness"},
-    {p: "period_s", t: "range", min: 0.5, max: 20, step: 0.5, key: "f.period_s_wait", when: c => c.states.klipper_wait.effect === "breathe"}]},
+    {p: "period_s", t: "range", min: 0.5, max: 20, step: 0.5, key: "f.period_s_wait", when: c => c.states.klipper_wait.effect === "breathe"},
+    {p: "lost_s", t: "range", min: 1, max: 5, step: 0.5, key: "f.lost_s", hint: "h.lost_s"}]},
   {id: "klipper_ok", base: "states.klipper_ok", tests: ["klipper_ok"], fields: [
     {p: "enabled", t: "check", key: "f.effect_on"},
     {p: "effect", t: "select", opts: ["solid", "pulse", "flash", "rainbow"], key: "f.effect"},
     {p: "color", t: "color", key: "f.color", when: c => c.states.klipper_ok.effect !== "rainbow"},
     {p: "brightness", t: "range", min: 1, max: 100, unit: "%", key: "f.brightness"},
-    {p: "duration_s", t: "range", min: 1, max: 60, key: "f.duration_s"}]},
+    {p: "duration_s", t: "range", min: 1, max: 60, key: "f.duration_s"},
+    {p: "stable_s", t: "range", min: 1, max: 5, step: 0.5, key: "f.stable_s", hint: "h.stable_s"}]},
   {id: "heating", base: "states.heating", tests: ["heating", "heating_bed"], open: true, fields: [
     {p: "mode", t: "select", opts: ["fill", "fade"], key: "f.mode"},
     {p: "gradient", t: "gradient", key: "f.gradient"},
@@ -621,7 +625,7 @@ function render() {
 const FXT = {
   it: {
     tab_settings: "Impostazioni", tab_fx: "Editor effetti", fx_pick: "Effetto personalizzato", fx_none: "Predefinito (come prima)",
-    fx_builtin: "Predefiniti", fx_mine: "Miei", fx_edit: "Modifica…", fx_missing: "(mancante)",
+    fx_builtin: "Builtin", fx_wled: "WLED", fx_mine: "Custom", fx_edit: "Modifica…", fx_missing: "(mancante)",
     fx_active_hint: "Effetto personalizzato attivo: le impostazioni qui sotto non si applicano, restano valide luminosità e calibrazioni del carrello.",
     fx_list: "Effetti", fx_new: "Nuovo", fx_import: "Importa…", fx_empty: "Scegli un effetto a sinistra, oppure creane uno nuovo o importane uno.",
     fx_name: "Nome", fx_author: "Autore", fx_desc: "Descrizione", fx_duration: "Durata ciclo (s)", fx_layers: "Layer (dal basso verso l'alto)", fx_add: "+ Aggiungi layer",
@@ -640,6 +644,7 @@ const FXT = {
     "ty.sparkle": "Scintille", "ty.fill": "Riempimento (termometro)", "ty.carriage": "Riflesso sul carrello",
     "ty.fire": "Fuoco", "ty.meteor": "Meteora", "ty.scanner": "Scanner (KITT)", "ty.twinkle": "Scintillio", "ty.candle": "Candela", "ty.heartbeat": "Battito",
     "ty.lightning": "Fulmini", "ty.waves": "Onde", "ty.plasma": "Plasma", "ty.police": "Polizia", "ty.theater": "Teatro (luci a passo)",
+    "ty.wled": "Effetto WLED", "l.wgroup": "Gruppo", "l.wfx": "Effetto", "l.sx": "Velocità", "l.ix": "Intensità",
     "tg.all": "Tutta la strip", "tg.x1": "X1", "tg.y": "Y", "tg.x2": "X2", "tg.x1+x2": "X1 + X2",
     "dr.time": "Tempo", "dr.progress": "Progresso dello stato", "lk.same": "Di pari passo (stesso verso fisico)", "lk.mirror": "Specchiati (versi opposti)",
     "bl.replace": "Sostituisci", "bl.add": "Somma luce", "bl.multiply": "Moltiplica (maschera)", "ax.x": "X", "ax.y": "Y",
@@ -649,7 +654,7 @@ const FXT = {
   },
   en: {
     tab_settings: "Settings", tab_fx: "Effects editor", fx_pick: "Custom effect", fx_none: "Default (as before)",
-    fx_builtin: "Built-in", fx_mine: "Mine", fx_edit: "Edit…", fx_missing: "(missing)",
+    fx_builtin: "Builtin", fx_wled: "WLED", fx_mine: "Custom", fx_edit: "Edit…", fx_missing: "(missing)",
     fx_active_hint: "Custom effect active: the settings below do not apply; brightness and carriage calibration still do.",
     fx_list: "Effects", fx_new: "New", fx_import: "Import…", fx_empty: "Pick an effect on the left, or create a new one or import one.",
     fx_name: "Name", fx_author: "Author", fx_desc: "Description", fx_duration: "Cycle length (s)", fx_layers: "Layers (bottom to top)", fx_add: "+ Add layer",
@@ -668,6 +673,7 @@ const FXT = {
     "ty.sparkle": "Sparkle", "ty.fill": "Fill (thermometer)", "ty.carriage": "Glow on the carriage",
     "ty.fire": "Fire", "ty.meteor": "Meteor", "ty.scanner": "Scanner (KITT)", "ty.twinkle": "Twinkle", "ty.candle": "Candle", "ty.heartbeat": "Heartbeat",
     "ty.lightning": "Lightning", "ty.waves": "Waves", "ty.plasma": "Plasma", "ty.police": "Police", "ty.theater": "Theater chase",
+    "ty.wled": "WLED effect", "l.wgroup": "Group", "l.wfx": "Effect", "l.sx": "Speed", "l.ix": "Intensity",
     "tg.all": "Whole strip", "tg.x1": "X1", "tg.y": "Y", "tg.x2": "X2", "tg.x1+x2": "X1 + X2",
     "dr.time": "Time", "dr.progress": "State progress", "lk.same": "In step (same physical direction)", "lk.mirror": "Mirrored (opposite directions)",
     "bl.replace": "Replace", "bl.add": "Add light", "bl.multiply": "Multiply (mask)", "ax.x": "X", "ax.y": "Y",
@@ -681,7 +687,7 @@ const ft = (k, vars) => {
   if (vars) for (const x in vars) v = v.replace("{" + x + "}", vars[x]);
   return v;
 };
-const FX_TYPES = ["solid", "gradient", "rainbow", "breathe", "flash", "chase", "sparkle", "fill", "carriage", "fire", "meteor", "scanner", "twinkle", "candle", "heartbeat", "lightning", "waves", "plasma", "police", "theater"];
+const FX_TYPES = ["solid", "gradient", "rainbow", "breathe", "flash", "chase", "sparkle", "fill", "carriage", "fire", "meteor", "scanner", "twinkle", "candle", "heartbeat", "lightning", "waves", "plasma", "police", "theater", "wled"];
 const FX_TARGETS = ["all", "x1", "y", "x2", "x1+x2"], FX_BLENDS = ["replace", "add", "multiply"], FX_DRIVES = ["time", "progress"], FX_LINKS = ["same", "mirror"];
 const FX_PARAMS = {
   solid: ["color"], gradient: ["colors", "scale", "speed"], rainbow: ["scale", "speed"], breathe: ["color", "period_s", "floor", "drive"],
@@ -690,13 +696,49 @@ const FX_PARAMS = {
   fire: ["colors", "speed", "density"], meteor: ["colors", "speed", "width", "bounce", "drive"], scanner: ["colors", "speed", "width", "count", "drive"],
   twinkle: ["colors", "density", "speed"], candle: ["color", "speed", "floor"], heartbeat: ["color", "period_s", "floor"],
   lightning: ["color", "density"], waves: ["colors", "scale", "speed"], plasma: ["colors", "scale", "speed"],
-  police: ["colors", "hz"], theater: ["colors", "count", "speed"]
+  police: ["colors", "hz"], theater: ["colors", "count", "speed"], wled: ["wfx", "colors", "sx", "ix"]
 };
+// WLED-style effects (layer type "wled"): macro groups -> effects
+const WFX_GROUPS = [
+  {id: "classic", it: "Classici", en: "Classics", fx: ["wipe", "wipe_random", "sweep", "fade", "scan", "dual_scan", "blink", "running"]},
+  {id: "colors", it: "Colori e arcobaleni", en: "Colours and rainbows", fx: ["colorloop", "rainbow_cycle", "colorwaves", "pride", "palette_flow"]},
+  {id: "sparkle", it: "Scintille e stelle", en: "Sparkles and stars", fx: ["sparkle", "sparkle_dark", "glitter", "twinklefox", "dissolve"]},
+  {id: "burst", it: "Esplosioni", en: "Bursts", fx: ["fireworks", "popcorn", "ripple"]},
+  {id: "motion", it: "Movimento", en: "Motion", fx: ["comet", "sinelon", "juggle", "bpm", "bouncing_balls"]},
+  {id: "nature", it: "Natura", en: "Nature", fx: ["fire_flicker", "lake", "pacifica"]},
+  {id: "strobe", it: "Strobo", en: "Strobe", fx: ["strobe", "multi_strobe", "strobe_rainbow"]}
+];
+const WFX_NAMES = {
+  wipe: ["Wipe", "Wipe", "colore 1 → colore 2"], wipe_random: ["Wipe casuale", "Random wipe", "colori casuali"],
+  sweep: ["Sweep (avanti e indietro)", "Sweep", "colore 1 su colore 2"], fade: ["Dissolvenza", "Fade", "colore 1 ↔ colore 2"],
+  scan: ["Scan", "Scan", "intensità = larghezza punto"], dual_scan: ["Scan doppio", "Dual scan", "intensità = larghezza punto"],
+  blink: ["Blink", "Blink", "intensità = tempo acceso"], running: ["Luci in corsa", "Running lights", "intensità = numero di onde"],
+  colorloop: ["Ciclo colori", "Colorloop", "intensità = saturazione"], rainbow_cycle: ["Arcobaleno che scorre", "Rainbow cycle", "intensità = quanti arcobaleni"],
+  colorwaves: ["Onde di colore", "Colorwaves", "usa i colori del livello"], pride: ["Pride", "Pride", "intensità = onde di luce"],
+  palette_flow: ["Colori che scorrono", "Palette flow", "intensità = allungamento"],
+  sparkle: ["Scintilla", "Sparkle", "colore 1 su colore 2, intensità = quante"], sparkle_dark: ["Scintilla scura", "Sparkle dark", "intensità = quante"],
+  glitter: ["Glitter", "Glitter", "intensità = quanto glitter"], twinklefox: ["Twinkle Fox", "Twinklefox", "intensità = densità"],
+  dissolve: ["Dissolve", "Dissolve", "intensità alta = colori casuali"],
+  fireworks: ["Fuochi d'artificio", "Fireworks", "intensità = quanti"], popcorn: ["Popcorn", "Popcorn", "intensità = quanti"],
+  ripple: ["Increspature", "Ripple", "intensità = quante"],
+  comet: ["Cometa", "Comet", "intensità = lunghezza scia"], sinelon: ["Sinelon", "Sinelon", "intensità = scia"],
+  juggle: ["Giocoliere", "Juggle", "intensità = quanti punti"], bpm: ["BPM", "BPM", "velocità = battiti"],
+  bouncing_balls: ["Palline che rimbalzano", "Bouncing balls", "intensità = quante palline"],
+  fire_flicker: ["Tremolio fuoco", "Fire flicker", "intensità = quanto tremola"], lake: ["Lago", "Lake", "usa i colori del livello"],
+  pacifica: ["Pacifica (oceano)", "Pacifica", "intensità = schiuma"],
+  strobe: ["Strobo", "Strobe", "colore 1 su colore 2"], multi_strobe: ["Strobo multiplo", "Multi strobe", "intensità = lampi per raffica"],
+  strobe_rainbow: ["Strobo arcobaleno", "Strobe rainbow", "intensità = durata lampo"]
+};
+const isWled = e => e.position === "wled";
+const wfxOf = e => (isWled(e) && e.id.startsWith("b:wled-")) ? e.id.slice(7).replace(/-/g, "_") : null;
+const wfxName = id => (WFX_NAMES[id] || [id, id])[lang === "it" ? 0 : 1];
+const wfxGroup = id => (WFX_GROUPS.find(g => g.fx.includes(id)) || WFX_GROUPS[0]);
 const FX_TDEF = {
   fire: {colors: ["#000000", "#ff2000", "#ffa000", "#ffffcc"], density: 50}, meteor: {width: 12}, scanner: {width: 8, colors: ["#ff0000", "#300000"]},
   twinkle: {density: 30, colors: ["#ffffff", "#ffd080", "#80c0ff"]}, candle: {color: "#ff9329", floor: 15}, heartbeat: {color: "#ff0000", floor: 5, period_s: 1.2},
   lightning: {density: 40}, waves: {scale: 3}, plasma: {scale: 1.5, colors: ["#ff0000", "#ffff00", "#00ff00", "#00ffff", "#0000ff", "#ff00ff"]},
-  police: {hz: 1}, theater: {count: 3}
+  police: {hz: 1}, theater: {count: 3},
+  wled: {fx: "wipe", sx: 128, ix: 128, colors: ["#ff0000", "#0000ff"]}
 };
 const FX_NUM = {scale: [0.1, 20, 0.1], speed: [0, 10, 0.05], period_s: [0, 60, 0.1], floor: [0, 100, 1], hz: [0.1, 20, 0.1], duty: [1, 99, 1], width: [1, 200, 1], count: [1, 16, 1], density: [1, 100, 1]};
 let effects = [], testStates = [], fx = null, fxMsg = null, fxJson = null, fxTestState = "complete", fxLive = true, fxLiveT = null;
@@ -708,7 +750,7 @@ function layerDef(type) {
     ...(FX_TDEF[type] ? clone(FX_TDEF[type]) : {})};
 }
 function fxNorm(raw) {
-  const f = Object.assign({format: "oc-wled-effect/1", name: "", author: "", description: "", duration_s: 6}, raw || {});
+  const f = Object.assign({format: "oc-wled-effect/1", name: "", author: "", position: "custom", description: "", duration_s: 6}, raw || {});
   delete f.uses;
   f.layers = (Array.isArray(f.layers) ? f.layers : []).map(l => Object.assign(layerDef(FX_TYPES.includes(l && l.type) ? l.type : "solid"), l || {}));
   return f;
@@ -885,6 +927,17 @@ function fxLayerEl(layer, i, all) {
     else if (k === "drive") f.append(fxRow(ft("l.drive"), fxSelect(layer, "drive", FX_DRIVES, "dr")));
     else if (k === "axis") f.append(fxRow(ft("l.axis"), fxSelect(layer, "axis", ["x", "y"], "ax")));
     else if (k === "bounce") f.append(fxRow(ft("l.bounce"), fxCheck(layer, "bounce")));
+    else if (k === "wfx") {
+      const es = el("select", {onchange: e => { layer.fx = e.target.value; fxTouch(); renderFx(); }});
+      for (const id of WFX_GROUPS.flatMap(g => g.fx)) es.append(el("option", {value: id, ...(id === layer.fx ? {selected: ""} : {})}, wfxName(id)));
+      f.append(fxRow(ft("l.wfx"), es));
+      const hint = (WFX_NAMES[layer.fx] || [])[2];
+      if (hint) f.append(el("div", {class: "hint", style: "padding:0 14px 6px;color:var(--muted);font-size:12px"}, hint));
+    }
+    else if (k === "sx" || k === "ix") {
+      const out = el("span", {class: "val"}, String(layer[k]));
+      f.append(fxRow(ft("l." + k), el("input", {type: "range", min: 0, max: 255, step: 1, value: layer[k], oninput: e => { layer[k] = Number(e.target.value); out.textContent = layer[k]; fxTouch(); }}), out));
+    }
     else { const [mn, mx, st] = FX_NUM[k]; f.append(fxRow(ft("l." + k), fxNumber(layer, k, mn, mx, st))); }
   }
   f.append(fxRow(ft("l.reverse"), fxCheck(layer, "reverse")));
@@ -919,16 +972,29 @@ function renderFx() {
   const side = el("div", {class: "card fx-side"}, el("h3", {}, ft("fx_list")));
   const file = el("input", {type: "file", accept: ".json,application/json", hidden: "", onchange: e => { fxImport(e.target.files[0]); e.target.value = ""; }});
   side.append(el("div", {class: "fx-actions"}, el("button", {class: "primary", onclick: fxNew}, ft("fx_new")), el("button", {onclick: () => file.click()}, ft("fx_import")), file));
-  for (const [title, builtin] of [[ft("fx_builtin"), true], [ft("fx_mine"), false]]) {
-    const list = effects.filter(e => e.builtin === builtin);
-    if (!list.length) continue;
-    side.append(el("div", {class: "fx-group"}, title));
-    for (const e of list) {
-      const b = el("button", {class: "fx-item" + (fx && fx.id === e.id ? " sel" : ""), onclick: () => fxOpen(e.id)}, e.name);
-      if (e.uses && e.uses.length) { const sm = el("small", {}, e.uses.map(u => ft("u_" + u)).join(" · ")); b.append(sm); }
-      side.append(b);
-    }
+  const fxItem = e => {
+    const b = el("button", {class: "fx-item" + (fx && fx.id === e.id ? " sel" : ""), onclick: () => fxOpen(e.id)}, e.name);
+    if (e.uses && e.uses.length) { const sm = el("small", {}, e.uses.map(u => ft("u_" + u)).join(" · ")); b.append(sm); }
+    return b;
+  };
+  const plain = effects.filter(e => e.position === "builtin"), wl = effects.filter(e => isWled(e)), mine = effects.filter(e => e.position !== "builtin" && e.position !== "wled");
+  const cols = el("div", {class: "fx-cols"});
+  const colB = el("div", {}, el("div", {class: "fx-group"}, ft("fx_builtin")));
+  plain.forEach(e => colB.append(fxItem(e)));
+  cols.append(colB);
+  if (wl.length) {
+    const colW = el("div", {class: "fx-colw"}, el("div", {class: "fx-group"}, ft("fx_wled")));
+    const order = WFX_GROUPS.flatMap(g => g.fx);
+    wl.slice().sort((p, q) => {
+      const a = order.indexOf(wfxOf(p)), b = order.indexOf(wfxOf(q));
+      return (a < 0 ? 999 : a) - (b < 0 ? 999 : b) || p.name.localeCompare(q.name);
+    }).forEach(e => colW.append(fxItem(wfxOf(e) ? Object.assign({}, e, {name: wfxName(wfxOf(e))}) : e)));
+    cols.append(colW);
   }
+  side.append(cols);
+  side.append(el("div", {class: "fx-group", style: "border-top:1px solid var(--line);margin-top:6px;padding-top:10px"}, ft("fx_mine")));
+  if (mine.length) mine.forEach(e => side.append(fxItem(e)));
+  else side.append(el("div", {class: "fx-item", style: "color:var(--muted);cursor:default"}, lang === "it" ? "nessuno: crea o importa un effetto" : "none yet: create or import one"));
   root.append(side);
   // right: editor
   const main = el("div", {class: "card fx-main"});
@@ -1019,13 +1085,15 @@ function fxPicker(card) {
   const wrap = el("div", {class: "fxpick"});
   const sel = el("select", {"aria-label": ft("fx_pick"), onchange: e => { setp(cfg, card.base + ".custom", e.target.value); markDirty(); render(); }});
   sel.append(el("option", {value: ""}, ft("fx_none")));
-  for (const [title, builtin] of [[ft("fx_builtin"), true], [ft("fx_mine"), false]]) {
-    const list = effects.filter(e => e.builtin === builtin);
-    if (!list.length) continue;
+  const addGroup = (title, list, nameOf) => {
+    if (!list.length) return;
     const g = el("optgroup", {label: title});
-    for (const e of list) g.append(el("option", {value: e.id, ...(e.id === cur ? {selected: ""} : {})}, e.name));
+    for (const e of list) g.append(el("option", {value: e.id, ...(e.id === cur ? {selected: ""} : {})}, nameOf ? nameOf(e) : e.name));
     sel.append(g);
-  }
+  };
+  addGroup(ft("fx_builtin"), effects.filter(e => e.position === "builtin"));
+  addGroup(ft("fx_wled"), effects.filter(e => isWled(e)), e => wfxOf(e) ? wfxName(wfxOf(e)) : e.name);
+  addGroup(ft("fx_mine"), effects.filter(e => e.position !== "builtin" && e.position !== "wled"));
   if (cur && !effects.some(e => e.id === cur)) sel.append(el("option", {value: cur, selected: ""}, ft("fx_missing") + " " + cur));
   if (!cur) sel.value = "";
   wrap.append(sel, el("button", {class: "small", onclick: () => openEffectsTab(cur, card.base.split(".")[1])}, ft("fx_edit")));
@@ -1180,8 +1248,10 @@ function drawStrip(hex) {
       g.fillText(path.name + " · LED " + start + "–" + (start + count - 1) +
         " (" + count + ")", (left + right) / 2, labelY);
     } else {
-      g.textAlign = "left";
-      g.fillText("Y · " + count, 7 * previewZoom, h / 2);
+      g.textAlign = "left";   // next to the Y side of the C, inside it
+      const lx = left + radius + 8 * previewZoom, ly = (top + bottom) / 2;
+      g.fillText("Y · LED " + start + "–" + (start + count - 1), lx, ly - 2 * previewZoom);
+      g.fillText("(" + count + ")", lx, ly + 12 * previewZoom);
     }
 
     for (let j = 0; j < count; j++) {
@@ -1205,6 +1275,17 @@ function drawStrip(hex) {
     g.restore();
   }
   g.shadowBlur = 0;
+  // total LEDs used by the enabled segments, on the open side of the C, at the height of Y
+  const used = paths.reduce((a, p) => {
+    const st = Math.max(0, Math.floor(Number(p.seg.start) || 0));
+    return a + (p.seg.enabled ? Math.max(0, Math.min(Math.floor(Number(p.seg.count) || 0), n - st)) : 0);
+  }, 0);
+  g.save();
+  g.font = "600 " + (11 * previewZoom) + "px sans-serif";
+  g.fillStyle = "#aab6c5";
+  g.textAlign = "left";   // just outside the open side, so it never overlaps the Y label
+  g.fillText((lang === "it" ? "LED usati: " : "Total LEDs used: ") + used, right + 14 * previewZoom, (top + bottom) / 2 + 4 * previewZoom);
+  g.restore();
 }
 function pill(id, cls, text) {
   const p = $(id); p.className = "pill " + cls; $("span", p).textContent = text;
@@ -1257,7 +1338,7 @@ const WLT = {
     dhcp: "DHCP (indirizzo dal router)", ip: "IP", gw: "Gateway", sn: "Subnet mask", mdns: "Nome (.local)",
     net_apply: "Applica e riavvia WLED", net_ask: "WLED si riavvia con le nuove impostazioni di rete. Continuare?",
     net_ok: "Fatto. WLED si sta riavviando: il plugin ora usa {host}.",
-    conf: "Configurazione WLED", conf_d: "Rete, nome, LED, pin dati e luce all'accensione (salvata dentro WLED). Un solo Applica: WLED si riavvia una volta.",
+    conf: "Configurazione WLED", conf_d: "Rete, nome, LED, pin dati e luce all'accensione (salvata dentro WLED). Un solo Applica: WLED si riavvia una volta. Il limitatore di luminosità di WLED viene spento e il fattore di luminosità messo al 100%: la luminosità la gestisce oc-wled.",
     pv: "▶ Prova effetto (10 s)", pv_start: "Avvio prova…", pv_stop: "■ Termina simulazione ({s}s)",
     pin: "Pin dati (GPIO)", apply: "Applica e riavvia WLED", ask: "WLED si riavvia con queste impostazioni. Continuare?",
     applying: "Invio a WLED…", waiting: "In attesa di WLED su {host}… ({s}s)", done: "Fatto: WLED è di nuovo online su {host}.",
@@ -1276,7 +1357,7 @@ const WLT = {
     dhcp: "DHCP (address from the router)", ip: "IP", gw: "Gateway", sn: "Subnet mask", mdns: "Name (.local)",
     net_apply: "Apply and reboot WLED", net_ask: "WLED will reboot with the new network settings. Continue?",
     net_ok: "Done. WLED is rebooting: the plugin now uses {host}.",
-    conf: "WLED configuration", conf_d: "Network, name, LEDs, data pin and power-on light (stored inside WLED). One Apply: WLED reboots once.",
+    conf: "WLED configuration", conf_d: "Network, name, LEDs, data pin and power-on light (stored inside WLED). One Apply: WLED reboots once. WLED's brightness limiter is switched off and its brightness factor set to 100%: brightness is handled by oc-wled.",
     pv: "▶ Test effect (10 s)", pv_start: "Starting test…", pv_stop: "■ Stop simulation ({s}s)",
     pin: "Data pin (GPIO)", apply: "Apply and reboot WLED", ask: "WLED will reboot with these settings. Continue?",
     applying: "Sending to WLED…", waiting: "Waiting for WLED at {host}… ({s}s)", done: "Done: WLED is back online at {host}.",

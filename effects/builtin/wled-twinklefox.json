@@ -1,0 +1,22 @@
+{
+  "format": "oc-wled-effect/1",
+  "name": "Twinklefox",
+  "author": "",
+  "position": "wled",
+  "description": "Effetto in stile WLED, riscritto per OpenCreator WLED.",
+  "duration_s": 8,
+  "layers": [
+    {
+      "type": "wled",
+      "fx": "twinklefox",
+      "sx": 110,
+      "ix": 140,
+      "colors": [
+        "#ff3000",
+        "#ffa000",
+        "#ffffff",
+        "#3060ff"
+      ]
+    }
+  ]
+}

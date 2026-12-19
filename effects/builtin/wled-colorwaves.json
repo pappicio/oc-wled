@@ -1,0 +1,22 @@
+{
+  "format": "oc-wled-effect/1",
+  "name": "Colorwaves",
+  "author": "",
+  "position": "wled",
+  "description": "Effetto in stile WLED, riscritto per OpenCreator WLED.",
+  "duration_s": 8,
+  "layers": [
+    {
+      "type": "wled",
+      "fx": "colorwaves",
+      "sx": 110,
+      "ix": 100,
+      "colors": [
+        "#ff0040",
+        "#ffa000",
+        "#00ff80",
+        "#0040ff"
+      ]
+    }
+  ]
+}

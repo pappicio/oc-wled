@@ -1,0 +1,20 @@
+{
+  "format": "oc-wled-effect/1",
+  "name": "Fade",
+  "author": "",
+  "position": "wled",
+  "description": "Effetto in stile WLED, riscritto per OpenCreator WLED.",
+  "duration_s": 8,
+  "layers": [
+    {
+      "type": "wled",
+      "fx": "fade",
+      "sx": 100,
+      "ix": 128,
+      "colors": [
+        "#ff00aa",
+        "#00aaff"
+      ]
+    }
+  ]
+}

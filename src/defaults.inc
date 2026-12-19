@@ -23,4 +23,4 @@ static const char DEFAULTS_JSON[] =
     "ness\":35,\"fallback_off\":true,\"fallback_color\":\"#ffffff\",\"fallback_brightness\":50,\"custom\":\"\"},\"error"
     "\":{\"enabled\":true,\"color\":\"#ff0000\",\"brightness\":100,\"fallback_off\":true,\"fallback_color\":\"#ffffff\","
     "\"fallback_brightness\":50,"
-    "\"custom\":\"\"},\"klipper_wait\":{\"enabled\":true,\"effect\":\"breathe\",\"color\":\"#0050ff\",\"brightness\":40,\"period_s\":2.0,\"custom\":\"\"},\"klipper_ok\":{\"enabled\":true,\"effect\":\"solid\",\"color\":\"#00ff55\",\"brightness\":80,\"duration_s\":5,\"custom\":\"\"}}}";
+    "\"custom\":\"\"},\"klipper_wait\":{\"enabled\":true,\"effect\":\"breathe\",\"color\":\"#0050ff\",\"brightness\":40,\"period_s\":2.0,\"lost_s\":3,\"custom\":\"\"},\"klipper_ok\":{\"enabled\":true,\"effect\":\"solid\",\"color\":\"#00ff55\",\"brightness\":80,\"duration_s\":5,\"stable_s\":2,\"custom\":\"\"}}}";

@@ -1,7 +1,8 @@
 {
   "format": "oc-wled-effect/1",
   "name": "Aurora",
-  "author": "OpenCreator",
+  "author": "pappicio",
+  "position": "builtin",
   "description": "Slow drifting green, teal and violet.",
   "duration_s": 10,
   "layers": [

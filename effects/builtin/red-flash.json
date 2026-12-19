@@ -1,7 +1,8 @@
 {
   "format": "oc-wled-effect/1",
   "name": "Red flash",
-  "author": "OpenCreator",
+  "author": "pappicio",
+  "position": "builtin",
   "description": "Hard red flashing, for cancelled prints and errors.",
   "duration_s": 2,
   "layers": [

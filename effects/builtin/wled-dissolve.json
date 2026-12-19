@@ -1,0 +1,21 @@
+{
+  "format": "oc-wled-effect/1",
+  "name": "Dissolve",
+  "author": "",
+  "position": "wled",
+  "description": "Effetto in stile WLED, riscritto per OpenCreator WLED.",
+  "duration_s": 8,
+  "layers": [
+    {
+      "type": "wled",
+      "fx": "dissolve",
+      "sx": 120,
+      "ix": 60,
+      "colors": [
+        "#00ffaa",
+        "#0060ff",
+        "#ff00aa"
+      ]
+    }
+  ]
+}

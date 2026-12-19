@@ -1,0 +1,20 @@
+{
+  "format": "oc-wled-effect/1",
+  "name": "Wipe Random",
+  "author": "",
+  "position": "wled",
+  "description": "Effetto in stile WLED, riscritto per OpenCreator WLED.",
+  "duration_s": 8,
+  "layers": [
+    {
+      "type": "wled",
+      "fx": "wipe_random",
+      "sx": 128,
+      "ix": 128,
+      "colors": [
+        "#ff0000",
+        "#0000ff"
+      ]
+    }
+  ]
+}

@@ -50,4 +50,6 @@ static const struct { const char *k; double lo, hi; } LIMITS[] = {
     {"states.klipper_wait.period_s", 0.5, 20.0},
     {"states.klipper_ok.brightness", 1.0, 100.0},
     {"states.klipper_ok.duration_s", 1.0, 60.0},
+    {"states.klipper_ok.stable_s", 1.0, 5.0},
+    {"states.klipper_wait.lost_s", 1.0, 5.0},
 };

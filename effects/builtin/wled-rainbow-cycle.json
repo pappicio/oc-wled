@@ -1,0 +1,19 @@
+{
+  "format": "oc-wled-effect/1",
+  "name": "Rainbow Cycle",
+  "author": "",
+  "position": "wled",
+  "description": "Effetto in stile WLED, riscritto per OpenCreator WLED.",
+  "duration_s": 8,
+  "layers": [
+    {
+      "type": "wled",
+      "fx": "rainbow_cycle",
+      "sx": 128,
+      "ix": 40,
+      "colors": [
+        "#ffffff"
+      ]
+    }
+  ]
+}

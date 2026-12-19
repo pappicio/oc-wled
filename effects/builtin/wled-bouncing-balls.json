@@ -1,0 +1,23 @@
+{
+  "format": "oc-wled-effect/1",
+  "name": "Bouncing Balls",
+  "author": "",
+  "position": "wled",
+  "description": "Effetto in stile WLED, riscritto per OpenCreator WLED.",
+  "duration_s": 8,
+  "layers": [
+    {
+      "type": "wled",
+      "fx": "bouncing_balls",
+      "sx": 128,
+      "ix": 128,
+      "colors": [
+        "#ff2000",
+        "#ffd000",
+        "#00ff60",
+        "#2080ff",
+        "#ff00ff"
+      ]
+    }
+  ]
+}

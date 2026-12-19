@@ -1,7 +1,8 @@
 {
   "format": "oc-wled-effect/1",
   "name": "Plasma",
-  "author": "OpenCreator",
+  "author": "pappicio",
+  "position": "builtin",
   "description": "Colori che si mescolano in movimento.",
   "duration_s": 8,
   "layers": [

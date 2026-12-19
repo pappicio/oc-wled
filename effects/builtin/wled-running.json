@@ -1,0 +1,20 @@
+{
+  "format": "oc-wled-effect/1",
+  "name": "Running",
+  "author": "",
+  "position": "wled",
+  "description": "Effetto in stile WLED, riscritto per OpenCreator WLED.",
+  "duration_s": 8,
+  "layers": [
+    {
+      "type": "wled",
+      "fx": "running",
+      "sx": 128,
+      "ix": 80,
+      "colors": [
+        "#ffa000",
+        "#200000"
+      ]
+    }
+  ]
+}

@@ -23,7 +23,7 @@
 #include "json.h"
 #include "util.h"
 
-#define VERSION "0.4.0"
+#define VERSION "0.5.1"
 #define MAX_BODY (64 * 1024)
 #define INFO_EVERY 15.0
 #define FADE_S 0.5
@@ -601,7 +601,9 @@ static struct {
     Frame out;
     int has_idle_since;
     double idle_since;
-    int kl_ready;              /* Klipper was ready at the last decision */
+    int kl_ready;              /* Klipper considered ready (after hysteresis) */
+    double kl_ready_since;     /* ready continuously since (0 = not ready now) */
+    double kl_lost_since;      /* not ready continuously since (0 = ready now) */
     double kl_wait_since;      /* when we started waiting for Klipper */
     double kl_ok_until;        /* "Klipper connected" effect visible until */
 } E;
@@ -618,6 +620,21 @@ static int engine_n(void)
     if (E.detected_leds > 0) {
         long v = E.detected_leds - (long)gn(w, "offset");
         return (int)(v > 1 ? v : 1);
+    }
+    {   /* no WLED answering (e.g. simulator): use the end of the farthest enabled segment */
+        const Json *pr = cfg_sec("states.printing"), *sg = jget(pr, "segments");
+        static const char *names[] = {"x1", "y", "x2"};
+        long end = 0;
+        int k;
+        if (gb(pr, "segments_enabled") && sg)
+            for (k = 0; k < 3; k++) {
+                const Json *z = jget(sg, names[k]);
+                if (z && gb(z, "enabled")) {
+                    long e = (long)gn(z, "start") + (long)gn(z, "count");
+                    if (e > end) end = e;
+                }
+            }
+        if (end > 0 && end <= 2000) return (int)end;
     }
     return DEFAULT_LEDS;
 }
@@ -726,7 +743,18 @@ static int state_enabled(const char *name)
     return 1;
 }
 
+static char kl_last[16] = "idle";   /* last state shown, kept during short Klipper drops */
+static int kl_grace;
+
+static void decide_inner(double now, char *state, Info *info);
 static void decide(double now, char *state, Info *info)
+{
+    kl_grace = 0;
+    decide_inner(now, state, info);
+    if (!kl_grace && !E.ov_on) snprintf(kl_last, sizeof(kl_last), "%s", state);
+}
+
+static void decide_inner(double now, char *state, Info *info)
 {
     const Json *states = cfg_sec("states");
     const Status *s = &E.status;
@@ -755,21 +783,35 @@ static void decide(double now, char *state, Info *info)
         snprintf(info->motion, sizeof(info->motion), "%s", E.ov.motion);
         return;
     }
-    {   /* Klipper link: waiting while Moonraker/Klipper is not ready, short "connected" effect when it gets ready */
+    {   /* Klipper link with hysteresis: during boot Moonraker/Klipper may answer "ready" for a moment and then drop
+           again (firmware restart, slow polls). Ready must hold 2 s before "connected", and not-ready must hold for a while
+           before going back to "waiting" (states.klipper_ok.stable_s / states.klipper_wait.lost_s); in between the previous state is kept, so nothing flashes. */
         int ready = s->connected && (!strcmp(s->klippy, "ready") || !strcmp(s->klippy, "shutdown") ||
                                      !strcmp(s->klippy, "error"));
-        if (!ready) {
-            if (E.kl_ready || E.kl_wait_since <= 0) E.kl_wait_since = now;
-            E.kl_ready = 0;
+        if (ready) { E.kl_lost_since = 0; if (E.kl_ready_since <= 0) E.kl_ready_since = now; }
+        else { E.kl_ready_since = 0; if (E.kl_lost_since <= 0) E.kl_lost_since = now; }
+        if (E.kl_ready) {
+            if (!ready && now - E.kl_lost_since >= gn(cfg_sec("states.klipper_wait"), "lost_s")) {   /* really gone */
+                E.kl_ready = 0;
+                E.kl_wait_since = now;
+                E.kl_ok_until = 0;
+            }
+        } else if (ready && now - E.kl_ready_since >= gn(cfg_sec("states.klipper_ok"), "stable_s")) {   /* really back */
+            E.kl_ready = 1;
+            /* "connected" effect only after a real wait (not a plugin restart with Klipper already up) */
+            if (E.kl_wait_since > 0 && now - E.kl_wait_since >= gn(cfg_sec("states.klipper_ok"), "stable_s") + 1.0 && !strcmp(s->klippy, "ready"))
+                E.kl_ok_until = now + gn(cfg_sec("states.klipper_ok"), "duration_s");
+        }
+        if (!E.kl_ready) {
+            if (E.kl_wait_since <= 0) E.kl_wait_since = now;
             E.kl_ok_until = 0;
             snprintf(state, 16, "%s", state_enabled("klipper_wait") ? "klipper_wait" : "idle");
             return;
         }
-        if (!E.kl_ready) {
-            /* only after a real wait (not a plugin restart with Klipper already up) */
-            if (E.kl_wait_since > 0 && now - E.kl_wait_since >= 3.0 && !strcmp(s->klippy, "ready"))
-                E.kl_ok_until = now + gn(cfg_sec("states.klipper_ok"), "duration_s");
-            E.kl_ready = 1;
+        if (!ready) {   /* short drop while connected: keep what we were showing */
+            snprintf(state, 16, "%s", kl_last);
+            kl_grace = 1;
+            return;
         }
     }
     if (!strcmp(s->klippy, "shutdown") || !strcmp(s->klippy, "error")) { snprintf(state, 16, "error"); return; }

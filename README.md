@@ -1,11 +1,33 @@
 # OpenCreator WLED
 
-> **Native build (0.4.0)**: the resident daemon is now C (`src/`), about 2 MB of RAM instead of a Python process.
+> **Native build (0.5.0)**: the resident daemon is C (`src/`), about 2 MB of RAM instead of a Python process.
 > Build it on the PC with the Ingenic toolchain, the binary lands in `scripts/oc-wled`:
-> `make CROSS_COMPILE=/path/to/mips-xburst2-linux-gnu-`
-> Python is only used at install time (Mainsail menu and macros). `app/*.py` is the reference implementation (used by `tests/`).
+> `make clean && make CROSS_COMPILE=/path/to/mips-xburst2-linux-gnu-`
+> Python is only used at install time (Mainsail menu and macros). `app/*.py` is an older reference implementation.
 
 Controls a WiFi WLED LED strip (any LED count, automatically detected) using live printer data from Moonraker.
+
+## Requirements
+
+The plugin does not drive the LEDs directly: it sends the colours over WiFi to a **WLED controller**.
+
+- **A microcontroller supported by WLED**, typically an **ESP32** (ESP32, ESP32-S2, ESP32-S3, ESP32-C3; for
+  example an ESP32 DevKit, Wemos/Lolin D32, Lolin S2 Mini, ESP32-C3 Super Mini). ESP8266 boards (D1 Mini) also run
+  WLED but are slower and have less memory; an ESP32 is recommended, especially for long strips.
+- **WLED installed on it**: the easiest way is the web installer at [install.wled.me](https://install.wled.me)
+  (Chrome or Edge, board connected over USB). WLED **0.14 or newer** is recommended: the **WLED** tab of the plugin
+  uses its JSON configuration API.
+- **An addressable LED strip** supported by WLED (WS2812B, SK6812, WS2815, ...) with its own **power supply**
+  sized for the strip (5 V or 12 V as the strip needs; do not power a long strip from the ESP's USB or 3.3 V pin).
+  Connect the grounds of the power supply and the ESP together. The data line usually works wired straight to the
+  ESP pin set in WLED; only if the strip stays dark or flickers in the tests, try a level shifter (3.3 V → 5 V) on
+  the data line.
+- **WLED connected to the same network as the printer** (first WiFi setup from the WLED access point
+  `WLED-AP`, or during the web install).
+- The Creator 5 running OpenCreator, in SoC or tunneled mode.
+
+Once WLED is on the network, everything else (IP, name, LED count, data pin, power-on light) can be set from the
+**WLED** tab of the plugin, see *WLED setup* below.
 
 ## Effects
 
@@ -16,6 +38,9 @@ Controls a WiFi WLED LED strip (any LED count, automatically detected) using liv
 - **Custom effects**: layer based effects per state, see below.
 - **Tool colours**: optional tool-specific background colours during printing.
 - **Paused, complete, cancelled, cooldown, error and idle**: independent configurable effects.
+- **Klipper not connected / Klipper connected**: an effect while Moonraker/Klipper is not answering (power-on, firmware
+  restart), then a short "connected" effect (5 s by default) when Klipper becomes ready, then idle.
+  Works in SoC and tunneled mode (the Moonraker host is re-checked on every poll).
 - **Idle carriage tracking**: optionally keep following carriage movement outside prints, using the configured idle background colour and brightness.
 - **Automatic power-off**: optional strip power management.
 
@@ -92,6 +117,8 @@ Every state card has an **Custom effect** selector (`Default` keeps the old beha
 any effect can be used for any state. The **Effects editor** tab creates, edits, tests, imports and exports them.
 
 - Built-in effects ship in `effects/builtin/` (read only). Your own live in `oc_wled_data/effects/` (`u:<name>`).
+- The editor lists them in three groups, chosen by the `position` field: **Builtin** and **WLED** side by side,
+  **Custom** below. Anything saved or imported by a user is always `custom`, whatever the file says.
 - **Test on the strip** plays the effect on the real LEDs without saving it; **Use for state** assigns it.
 - Export / import is a plain `.json` file, so effects can be shared (a forum post, a GitHub folder, ...).
 - Effects are data only: nothing is executed. The daemon validates and clamps everything (max 8 layers, 16 KB).
@@ -103,6 +130,7 @@ any effect can be used for any state. The **Effects editor** tab creates, edits,
   "format": "oc-wled-effect/1",
   "name": "Chase mirrored",
   "author": "you",
+  "position": "custom",
   "description": "optional",
   "duration_s": 4,
   "layers": [
@@ -128,6 +156,32 @@ Layers are painted bottom to top. Common fields: `type`, `target` (`all`, `x1`, 
 | `sparkle` | `colors`, `density` (%), `speed` |
 | `fill` | `colors` (thermometer, follows the progress) |
 | `carriage` | `color`, `width`, `axis` (`x` or `y`); follows the real carriage with all calibrations |
+| `fire` | `colors` (cold to hot), `speed`, `density` (sparks) |
+| `meteor` | `colors`, `speed`, `width` (tail), `bounce` |
+| `scanner` | `colors`, `speed`, `width` (tail), `count` (1 or 2 eyes) |
+| `twinkle` | `colors`, `density`, `speed` |
+| `candle` | `color`, `speed`, `floor` |
+| `heartbeat` | `color`, `period_s`, `floor` |
+| `lightning` | `color`, `density` |
+| `waves` | `colors`, `scale` (waves), `speed` |
+| `plasma` | `colors`, `scale`, `speed` |
+| `police` | `colors` (2), `hz` |
+| `theater` | `colors`, `count` (gap), `speed` |
+| `wled` | `fx` (WLED-style effect, see below), `sx` speed and `ix` intensity (0-255), `colors` (palette, 1-6) |
+
+`position` (`builtin`, `wled`, `custom`) only decides the list the effect appears in.
+
+### WLED-style effects (`type: "wled"`)
+
+32 effects in the style of the classic WLED 1D effects, also available ready-made in the **WLED** list:
+`wipe`, `wipe_random`, `sweep`, `fade`, `scan`, `dual_scan`, `blink`, `running`, `colorloop`, `rainbow_cycle`,
+`colorwaves`, `pride`, `palette_flow`, `sparkle`, `sparkle_dark`, `glitter`, `twinklefox`, `dissolve`, `fireworks`,
+`popcorn`, `ripple`, `comet`, `sinelon`, `juggle`, `bpm`, `bouncing_balls`, `fire_flicker`, `lake`, `pacifica`,
+`strobe`, `multi_strobe`, `strobe_rainbow`.
+
+Like in WLED they use a speed (`sx`) and an intensity (`ix`) from 0 to 255; the layer colours are the palette.
+Every effect works in proportion to the length it draws on, so it looks the same on the whole strip or on X1 / Y / X2,
+with 234 LEDs or with 64.
 
 - `drive: "progress"` follows the progress of the state (heating, printing, cooldown). In the other states the layer
   loops on `duration_s` instead, so the same effect works everywhere.
@@ -161,7 +215,25 @@ Manual power-off survives restarts and keeps the strip off until it is manually 
 
 ## WLED setup
 
-In WLED:
+Connect WLED to your WiFi once (WLED access point or install.wled.me), then everything else is done from the
+**WLED** tab of the settings page:
+
+- **Search** finds the WLED devices on the printer's network; **Use this** picks one.
+- **WLED configuration**: DHCP or static IP / gateway / subnet, network name (default `opencreatorled`, i.e.
+  `opencreatorled.local`), LED count, data pin, and the power-on light (effect, colour, brightness) stored
+  **inside WLED** as boot preset 250, so the strip lights up by itself before the plugin connects.
+- On every apply the WLED **automatic brightness limiter is switched off** and the **global brightness factor is
+  set to 100 %**: brightness is handled by oc-wled (make sure your power supply can feed the strip).
+- **Apply and reboot WLED** writes everything and reboots WLED once; the page waits for WLED on its new address
+  and the plugin follows it.
+- **Test effect (10 s)** shows the WLED effect on the real strip and, in the preview, the colours read back from
+  WLED (WLED "Peek" websocket, `/json/live` as fallback). Everything else is disabled until the test ends.
+
+The plugin always talks to WLED by IP: a name such as `opencreatorled.local` is resolved once and looked up again
+only if WLED stops answering (for example a new DHCP address). Every change reads WLED's `/json/cfg`, changes only
+the plugin's fields and sends the whole object back, so pin, LED type and the rest of the WLED setup are kept.
+
+Manual setup in WLED, if you prefer:
 
 1. Configure one physical segment covering the entire LED strip.
 2. Enable **Config → Sync → Receive UDP realtime**.
@@ -178,3 +250,29 @@ Works in both SoC and tunneled mode, using the appropriate Moonraker connection.
 Configuration and runtime data are stored in:
 
     /usr/data/opencreator/oc_wled_data
+
+## Trying it on a PC (simulator)
+
+The daemon is plain C, so it also runs on a Linux PC or VM, with the simulated C-shaped strip in the browser,
+even without WLED (the LED count then comes from the end of the farthest enabled segment):
+
+    make clean && make CROSS_COMPILE= CFLAGS="-Os -Wall -pthread" STATIC=0
+    mkdir -p /tmp/ocsim
+    echo '{"moonraker_url":"http://PRINTER-IP:7125"}' > /tmp/ocsim/config.json
+    OC_PLUGIN_ROOT=$PWD ./scripts/oc-wled --data-dir /tmp/ocsim --port 8790 --bind 0.0.0.0
+
+Open `http://VM-IP:8790` (with VirtualBox NAT add a port forward 8790 → 8790 and open `http://127.0.0.1:8790`).
+Rebuild for the printer afterwards with `make clean` and the Ingenic `CROSS_COMPILE`.
+
+## Credits and legal notice
+
+The effects in the **WLED** list (`"position": "wled"`) are inspired by the effects of the
+[WLED](https://github.com/wled/WLED) project by Christian Schwinne and the WLED contributors. They were
+**written from scratch** for OpenCreator WLED: they contain no WLED code, only the names and the general look of
+the effects are taken. WLED is released under the [EUPL-1.2](https://github.com/wled/WLED/blob/main/LICENSE).
+
+Some effects (Fire, Pacifica, Twinklefox) also recall animations made popular by the examples of the
+[FastLED](https://github.com/FastLED/FastLED) library.
+
+OpenCreator WLED is **not affiliated with or endorsed by** the WLED or FastLED projects. "WLED" is used only to
+describe compatibility and where the ideas come from.

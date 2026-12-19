@@ -1,7 +1,8 @@
 {
   "format": "oc-wled-effect/1",
   "name": "Fuoco",
-  "author": "OpenCreator",
+  "author": "pappicio",
+  "position": "builtin",
   "description": "Fiamme che salgono lungo la strip.",
   "duration_s": 8,
   "layers": [

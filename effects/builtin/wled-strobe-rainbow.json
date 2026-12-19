@@ -1,0 +1,20 @@
+{
+  "format": "oc-wled-effect/1",
+  "name": "Strobe Rainbow",
+  "author": "",
+  "position": "wled",
+  "description": "Effetto in stile WLED, riscritto per OpenCreator WLED.",
+  "duration_s": 8,
+  "layers": [
+    {
+      "type": "wled",
+      "fx": "strobe_rainbow",
+      "sx": 80,
+      "ix": 30,
+      "colors": [
+        "#ffffff",
+        "#000000"
+      ]
+    }
+  ]
+}

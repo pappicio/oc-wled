@@ -23,21 +23,40 @@ static const char *const CE_TARGETS[] = {"all", "x1", "y", "x2", "x1+x2", NULL};
 static const char *const CE_TYPES[] = {"solid", "gradient", "rainbow", "breathe", "flash",
                                        "chase", "sparkle",  "fill",    "carriage",
                                        "fire", "meteor", "scanner", "twinkle", "candle", "heartbeat",
-                                       "lightning", "waves", "plasma", "police", "theater", NULL};
+                                       "lightning", "waves", "plasma", "police", "theater", "wled", NULL};
 static const char *const CE_DRIVES[] = {"time", "progress", NULL};
 static const char *const CE_LINKS[] = {"same", "mirror", NULL};
 static const char *const CE_BLENDS[] = {"replace", "add", "multiply", NULL};
 static const char *const CE_AXES[] = {"x", "y", NULL};
+/* WLED-style effects (layer type "wled"), drawn in wled_fx.inc */
+static const char *const CE_WFX[] = {
+    /* classics */  "wipe", "wipe_random", "sweep", "fade", "scan", "dual_scan", "blink", "running",
+    /* colours */   "colorloop", "rainbow_cycle", "colorwaves", "pride", "palette_flow",
+    /* sparkles */  "sparkle", "sparkle_dark", "glitter", "twinklefox", "dissolve",
+    /* bursts */    "fireworks", "popcorn", "ripple",
+    /* motion */    "comet", "sinelon", "juggle", "bpm", "bouncing_balls",
+    /* nature */    "fire_flicker", "lake", "pacifica",
+    /* strobe */    "strobe", "multi_strobe", "strobe_rainbow",
+    NULL};
+
+enum { WF_WIPE, WF_WIPE_RANDOM, WF_SWEEP, WF_FADE, WF_SCAN, WF_DUAL_SCAN, WF_BLINK, WF_RUNNING,
+       WF_COLORLOOP, WF_RAINBOW_CYCLE, WF_COLORWAVES, WF_PRIDE, WF_PALETTE_FLOW,
+       WF_SPARKLE, WF_SPARKLE_DARK, WF_GLITTER, WF_TWINKLEFOX, WF_DISSOLVE,
+       WF_FIREWORKS, WF_POPCORN, WF_RIPPLE,
+       WF_COMET, WF_SINELON, WF_JUGGLE, WF_BPM, WF_BOUNCING_BALLS,
+       WF_FIRE_FLICKER, WF_LAKE, WF_PACIFICA,
+       WF_STROBE, WF_MULTI_STROBE, WF_STROBE_RAINBOW };
+
 /* defaults per type: solid gradient rainbow breathe flash chase sparkle fill carriage
  *                    fire meteor scanner twinkle candle heartbeat lightning waves plasma police theater */
-#define CE_NTYPES 20
-static const double CE_D_SPEED[CE_NTYPES] = {0, 0, 0.15, 0, 0, 0.5, 1, 0, 0, 1, 0.4, 0.4, 0.5, 1, 0, 0, 0.3, 0.2, 0, 1};
-static const double CE_D_WIDTH[CE_NTYPES] = {6, 6, 6, 6, 6, 6, 6, 6, 10, 6, 12, 8, 6, 6, 6, 6, 6, 6, 6, 6};
-static const double CE_D_PERIOD[CE_NTYPES] = {0, 0, 0, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1.2, 0, 0, 0, 0, 0};
+#define CE_NTYPES 21
+static const double CE_D_SPEED[CE_NTYPES] = {0, 0, 0.15, 0, 0, 0.5, 1, 0, 0, 1, 0.4, 0.4, 0.5, 1, 0, 0, 0.3, 0.2, 0, 1, 0};
+static const double CE_D_WIDTH[CE_NTYPES] = {6, 6, 6, 6, 6, 6, 6, 6, 10, 6, 12, 8, 6, 6, 6, 6, 6, 6, 6, 6, 6};
+static const double CE_D_PERIOD[CE_NTYPES] = {0, 0, 0, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1.2, 0, 0, 0, 0, 0, 0};
 
 enum { CT_SOLID, CT_GRADIENT, CT_RAINBOW, CT_BREATHE, CT_FLASH, CT_CHASE, CT_SPARKLE, CT_FILL, CT_CARRIAGE,
        CT_FIRE, CT_METEOR, CT_SCANNER, CT_TWINKLE, CT_CANDLE, CT_HEARTBEAT, CT_LIGHTNING, CT_WAVES, CT_PLASMA,
-       CT_POLICE, CT_THEATER };
+       CT_POLICE, CT_THEATER, CT_WLED };
 
 static Json *CE[CE_NSTATES]; /* effect selected for each state (validated), or NULL = built-in behaviour */
 static Json *OV_CUSTOM;      /* effect under test (inline, from /api/test) */
@@ -146,7 +165,7 @@ static Json *ce_layer(const Json *L, int ln, char *err, size_t esz)
     if (!L || L->t != J_OBJ) { ce_fail(err, esz, ln, "object expected"); goto bad; }
     tj = jget(L, "type");
     if (!tj || tj->t != J_STR || (ti = ce_enum(CE_TYPES, tj->s)) < 0) {
-        ce_fail(err, esz, ln, "missing or unknown 'type' (solid, gradient, rainbow, breathe, flash, chase, sparkle, fill, carriage, fire, meteor, scanner, twinkle, candle, heartbeat, lightning, waves, plasma, police, theater)");
+        ce_fail(err, esz, ln, "missing or unknown 'type' (solid, gradient, rainbow, breathe, flash, chase, sparkle, fill, carriage, fire, meteor, scanner, twinkle, candle, heartbeat, lightning, waves, plasma, police, theater, wled)");
         goto bad;
     }
     jset(o, "type", jstr(CE_TYPES[ti]));
@@ -187,9 +206,16 @@ static Json *ce_layer(const Json *L, int ln, char *err, size_t esz)
     jset(o, "count", jint((long long)(v + 0.5)));
     BOOL("reverse", 0);
     BOOL("bounce", 0);
+    NUM("sx", 128.0, 0.0, 255.0);
+    NUM("ix", 128.0, 0.0, 255.0);
 #undef ENUM
 #undef NUM
 #undef BOOL
+    if (ti == CT_WLED) {   /* WLED-style effect name */
+        const Json *fj = jget(L, "fx");
+        if (!fj || fj->t != J_STR || ce_enum(CE_WFX, fj->s) < 0) { ce_fail(err, esz, ln, "unknown WLED effect 'fx'"); goto bad; }
+        jset(o, "fx", jstr(fj->s));
+    }
     if (ce_getcolor(L, "color", "#ffffff", col, err, esz, ln)) goto bad;
     jset(o, "color", jstr(col));
     cl = jget(L, "colors");
@@ -246,6 +272,12 @@ static Json *effect_validate(const Json *raw, char *err, size_t esz)
     jset(o, "name", jstr(text));
     if (ce_gettext(raw, "author", 40, 0, text, sizeof(text), err, esz)) goto bad;
     jset(o, "author", jstr(text));
+    {   /* where the effect is listed: builtin, wled (shipped with the plugin) or custom (made / shared by users) */
+        const Json *pj = jget(raw, "position");
+        const char *pos = "custom";
+        if (pj && pj->t == J_STR && (!strcmp(pj->s, "builtin") || !strcmp(pj->s, "wled") || !strcmp(pj->s, "custom"))) pos = pj->s;
+        jset(o, "position", jstr(pos));
+    }
     if (ce_gettext(raw, "description", 200, 0, text, sizeof(text), err, esz)) goto bad;
     jset(o, "description", jstr(text));
     if (ce_getnum(raw, "duration_s", 6.0, 0.5, 600.0, &v, err, esz, 0)) goto bad;
@@ -430,6 +462,8 @@ static int ce_stops(const Json *L, C3 *stops)
     if (cnt == 0) stops[cnt++] = (C3){255, 255, 255};
     return cnt;
 }
+
+#include "wled_fx.inc"
 
 /* Paints one layer into CE_PX[0..cnt). Returns 1 when the layer already applied "flip" itself (carriage). */
 static int ce_render_layer(const Json *L, const CCtx *x, int cnt, int li, int sub, int flip, double dt)
@@ -643,6 +677,9 @@ static int ce_render_layer(const Json *L, const CCtx *x, int cnt, int li, int su
             if ((i + off) % gap == 0) CE_PX[i] = (Px){scalec(gradient(stops, ns, (i + 0.5) / cnt), bri), 1.0};
         break;
     }
+    case CT_WLED:
+        wf_render(L, x, cnt, bri, stops, ns);
+        break;
     case CT_CARRIAGE: {
         const Json *pr = cfg_sec("states.printing");
         int axis = !strcmp(gs(L, "axis"), "y");
