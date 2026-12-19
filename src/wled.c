@@ -1432,6 +1432,8 @@ static void moon_forget(void)
     MOON.have_objects = 0;
 }
 
+static const char *moon_mode = "soc";   /* where Moonraker is read from: "manual", "tunneled" or "soc" (status badge) */
+
 static void moon_base_url(char *out, size_t sz)
 {
     char forced[300];
@@ -1440,7 +1442,8 @@ static void moon_base_url(char *out, size_t sz)
     pthread_mutex_lock(&G);
     snprintf(forced, sizeof(forced), "%s", gs(CFG, "moonraker_url"));
     pthread_mutex_unlock(&G);
-    if (forced[0]) { snprintf(out, sz, "%s", forced); return; }
+    if (forced[0]) { moon_mode = "manual"; snprintf(out, sz, "%s", forced); return; }
+    moon_mode = "soc";
     if (stat(TUNNEL_MARKER, &st) == 0 && S_ISREG(st.st_mode) && access(TUNNEL_MARKER, X_OK) == 0) {
         char host[260] = "", ip[64];
         int v6 = 0;
@@ -1457,6 +1460,7 @@ static void moon_base_url(char *out, size_t sz)
             json_free(j);
             free(txt);
         }
+        moon_mode = "tunneled";
         if (!host[0] || resolver_get(&MOON.res, host, ip, sizeof(ip), &v6) != 0) return;
         snprintf(out, sz, v6 ? "http://[%s]:7125" : "http://%s:7125", ip);
         return;
@@ -2266,6 +2270,7 @@ static Json *daemon_status(void)
     if (mono() < wl_prev_until && wl_prev_hex) { free(hex); hex = xstrdup(wl_prev_hex); }
     jset(r, "wl_preview", jdbl(mono() < wl_prev_until ? wl_prev_until - mono() : 0.0));
     jset(r, "version", jstr(VERSION));
+    jset(r, "moon_mode", jstr(moon_mode));
     jset(r, "enabled", jbool(gb(CFG, "enabled")));
     jset(r, "state", jstr(E.state));
     jset(r, "n", jint(engine_n()));

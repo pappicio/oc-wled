@@ -29,6 +29,7 @@ body {
 header { padding: 18px 0 8px; display: flex; flex-wrap: wrap; gap: 10px 16px; align-items: center; }
 h1 { font-size: 20px; margin: 0; letter-spacing: .2px; }
 h1 span { color: var(--accent); }
+h1 .mode { font-style: normal; font-size: 12px; font-weight: 600; vertical-align: middle; margin-left: 6px; padding: 2px 8px; border-radius: 999px; border: 1px solid var(--line, #444); opacity: .85; }
 .pills { display: flex; flex-wrap: wrap; gap: 8px; margin-left: auto; align-items: center; }
 .pill {
   display: inline-flex; align-items: center; gap: 7px; padding: 4px 10px;
@@ -170,7 +171,7 @@ button.danger:hover { border-color: var(--bad); color: var(--bad); }
 <body>
 <div class="wrap">
   <header>
-    <h1>OpenCreator <span>WLED</span></h1>
+    <h1>OpenCreator <span>WLED</span> <em id="moonmode" class="mode" hidden></em></h1>
     <div class="pills">
       <span class="pill" id="pill-printer"><i class="dot"></i><span></span></span>
       <span class="pill" id="pill-wled"><i class="dot"></i><span></span></span>
@@ -224,7 +225,7 @@ const T = {
     "t.test_x": "Test X · X1 + X2", "t.test_y": "Test Y · segmento centrale", "t.test_diagonal": "Test diagonale · X + Y",
     "t.paused": "Prova pausa", "t.complete": "Prova fine stampa", "t.cancelled": "Prova annullata", "t.cooldown": "Prova raffreddamento", "t.error": "Prova errore", "t.idle": "Prova riposo",
     "c.wled": "Collegamento WLED", "c.heating": "Riscaldamento", "c.ready": "Temperatura raggiunta", "c.printing": "Stampa", "c.paused": "Pausa",
-    "c.complete": "Stampa finita", "c.cancelled": "Stampa annullata", "c.cooldown": "Raffreddamento", "c.error": "Errore", "c.idle": "A riposo", "f.tol_c": "Tolleranza temperatura", "h.tol_c": "Solo il tool montato (e il piatto). Riscaldamento finché è sotto target − tolleranza; raggiunto il target, in stampa le temperature non si guardano più fino a pausa/fine/annullo (o se il target sale).", "f.lost_s": "Klipper giù da (s)", "h.lost_s": "Klipper deve restare non disponibile per questi secondi prima di tornare in attesa: un'interrogazione persa non cambia l'effetto.", "f.stable_s": "Klipper stabile da (s)", "h.stable_s": "Klipper deve restare pronto per questi secondi prima di dirlo connesso: evita lampi verdi durante l'avvio.", "c.klipper_wait": "Klipper non connesso", "c.klipper_ok": "Klipper connesso", "t.klipper_wait": "Prova attesa Klipper", "t.klipper_ok": "Prova Klipper connesso", "o.flash": "Lampeggio", "f.period_s_wait": "Velocità respiro (s)", "d.klipper_wait": "Finché Moonraker/Klipper non risponde (accensione, riavvio firmware). Resta finché Klipper non è pronto.", "d.klipper_ok": "Per qualche secondo quando Klipper diventa pronto, poi si passa a riposo.", "c.advanced": "Avanzate",
+    "c.complete": "Stampa finita", "c.cancelled": "Stampa annullata", "c.cooldown": "Raffreddamento", "c.error": "Errore", "c.idle": "A riposo", "f.tol_c": "Tolleranza temperatura", "h.tol_c": "Solo il tool montato (e il piatto). Riscaldamento finché è sotto target − tolleranza; raggiunto il target, in stampa le temperature non si guardano più fino a pausa/fine/annullo (o se il target sale).", "f.lost_s": "Klipper giù da (s)", "h.lost_s": "Klipper deve restare non disponibile per questi secondi prima di tornare in attesa: un'interrogazione persa non cambia l'effetto.", "f.stable_s": "Klipper stabile da (s)", "h.stable_s": "Klipper deve restare pronto per questi secondi prima di dirlo connesso: evita lampi verdi durante l'avvio.", "c.klipper_wait": "Klipper non connesso", "c.klipper_ok": "Klipper connesso", "t.klipper_wait": "Prova attesa Klipper", "t.klipper_ok": "Prova Klipper connesso", "o.flash": "Lampeggio", "f.period_s_wait": "Velocità respiro (s)", "d.klipper_wait": "Finché Moonraker/Klipper non risponde (accensione, riavvio firmware). Resta finché Klipper non è pronto.", "d.klipper_ok": "Per qualche secondo quando Klipper diventa pronto, poi si passa a riposo.", "c.advanced": "Avanzate", "d.paused": "Mentre la stampa è in pausa.", "d.cancelled": "Quando una stampa viene annullata, poi si passa al raffreddamento.",
     "d.wled": "Indirizzo della strip e numero di LED. In WLED attiva Config → Sync → Receive UDP realtime.",
     "d.heating": "Prima del via: dal bianco al rosso mentre l'hotend sale verso il target (e arancio per il piatto).",
     "d.ready": "Tutti i riscaldatori al target, in attesa che parta la stampa.",
@@ -262,7 +263,7 @@ const T = {
     "t.test_x": "Test X · X1 + X2", "t.test_y": "Test Y · centre segment", "t.test_diagonal": "Diagonal test · X + Y",
     "t.paused": "Test paused", "t.complete": "Test complete", "t.cancelled": "Test cancelled", "t.cooldown": "Test cooldown", "t.error": "Test error", "t.idle": "Test idle",
     "c.wled": "WLED connection", "c.heating": "Heating", "c.ready": "Target reached", "c.printing": "Printing", "c.paused": "Paused",
-    "c.complete": "Print complete", "c.cancelled": "Print cancelled", "c.cooldown": "Cooldown", "c.error": "Error", "c.idle": "Idle", "f.tol_c": "Temperature tolerance", "h.tol_c": "Only the mounted tool (and the bed). Heating while below target − tolerance; once reached, during a print temperatures are not checked again until pause/end/cancel (or a raised target).", "f.lost_s": "Klipper down for (s)", "h.lost_s": "Klipper must stay unavailable this long before going back to waiting: a missed poll does not change the effect.", "f.stable_s": "Klipper stable for (s)", "h.stable_s": "Klipper must stay ready this long before it counts as connected: avoids green flashes during boot.", "c.klipper_wait": "Klipper not connected", "c.klipper_ok": "Klipper connected", "t.klipper_wait": "Test waiting for Klipper", "t.klipper_ok": "Test Klipper connected", "o.flash": "Flash", "f.period_s_wait": "Breathe speed (s)", "d.klipper_wait": "While Moonraker/Klipper is not answering (power-on, firmware restart). Stays until Klipper is ready.", "d.klipper_ok": "For a few seconds when Klipper becomes ready, then back to idle.", "c.advanced": "Advanced",
+    "c.complete": "Print complete", "c.cancelled": "Print cancelled", "c.cooldown": "Cooldown", "c.error": "Error", "c.idle": "Idle", "f.tol_c": "Temperature tolerance", "h.tol_c": "Only the mounted tool (and the bed). Heating while below target − tolerance; once reached, during a print temperatures are not checked again until pause/end/cancel (or a raised target).", "f.lost_s": "Klipper down for (s)", "h.lost_s": "Klipper must stay unavailable this long before going back to waiting: a missed poll does not change the effect.", "f.stable_s": "Klipper stable for (s)", "h.stable_s": "Klipper must stay ready this long before it counts as connected: avoids green flashes during boot.", "c.klipper_wait": "Klipper not connected", "c.klipper_ok": "Klipper connected", "t.klipper_wait": "Test waiting for Klipper", "t.klipper_ok": "Test Klipper connected", "o.flash": "Flash", "f.period_s_wait": "Breathe speed (s)", "d.klipper_wait": "While Moonraker/Klipper is not answering (power-on, firmware restart). Stays until Klipper is ready.", "d.klipper_ok": "For a few seconds when Klipper becomes ready, then back to idle.", "c.advanced": "Advanced", "d.paused": "While the print is paused.", "d.cancelled": "When a print is cancelled, then moves on to cooldown.",
     "d.wled": "Strip address and LED count. In WLED enable Config → Sync → Receive UDP realtime.",
     "d.heating": "Before the print: white to red as the hotend climbs to target (orange for the bed).",
     "d.ready": "All heaters at target, waiting for the print to start.",
@@ -393,6 +394,34 @@ const CARDS = [
     {p: "log_level", t: "select", opts: ["off", "activity", "debug", "verbose"], okey: "lg", key: "f.log_level", hint: "h.log_level"}]}
 ];
 
+/* three columns of about the same height, whatever the cards hold (segments, tool colours...): fixed heads,
+   then each card goes to the shortest column; Advanced always last */
+function balanceColumns(columns, cards) {
+  const HEADS = ["printing", "wled", "klipper_wait"];
+  const ORDER = ["klipper_ok", "heating", "ready", "paused", "complete", "cooldown", "cancelled", "idle", "error"];
+  const rest = Object.keys(cards).filter(id => !HEADS.includes(id) && !ORDER.includes(id) && id !== "advanced");
+  const weight = d => d.offsetHeight || 40 + 30 * d.querySelectorAll(".row, .tests, .desc").length;
+  const w = {};
+  for (const id in cards) w[id] = weight(cards[id]);   /* measure before moving anything */
+  /* try every way to share the cards among the columns (3^n, n about 10: instant) and keep the one whose
+     tallest column is the shortest; order inside a column stays the list order, Advanced at the bottom */
+  const list = [...ORDER, ...rest, "advanced"].filter(id => cards[id]);
+  const base = HEADS.map(id => cards[id] ? w[id] + 14 : 0);
+  let best = null, bestMax = Infinity;
+  const pick = new Array(list.length).fill(0), hgt = base.slice();
+  const walk = i => {
+    if (Math.max(...hgt) >= bestMax) return;
+    if (i === list.length) { bestMax = Math.max(...hgt); best = pick.slice(); return; }
+    for (let k = 0; k < 3; k++) {
+      pick[i] = k; hgt[k] += w[list[i]] + 14;
+      walk(i + 1);
+      hgt[k] -= w[list[i]] + 14;
+    }
+  };
+  walk(0);
+  HEADS.forEach((id, k) => { if (cards[id]) columns[k].append(cards[id]); });
+  list.forEach((id, i) => columns[best[i]].append(cards[id]));
+}
 const FALLBACK = ["idle", "heating", "ready", "printing", "paused", "cooldown", "error"];
 const FB_FIELDS = [
   {p: "fallback_off", t: "check", key: "f.fallback_off"},
@@ -564,6 +593,7 @@ function render() {
   root.textContent = "";
   const columns = [0, 1, 2].map(() => el("div", {class: "card-column"}));
   columns.forEach(column => root.append(column));
+  const built = {};
   for (const card of CARDS) {
     const d = el("section", {class: "card", "data-id": card.id});
     d.append(el("div", {class: "card-title"}, el("i", {class: "swatch", style: "background:" + (COLORS[card.id] || "#888")}), tr("c." + card.id)));
@@ -613,10 +643,10 @@ function render() {
       }
       d.append(el("div", {class: "tests info", id: "static-info", title: tr("ts.hint")}));
     }
-    const column = card.id === "printing" ? 0 :
-      ["wled", "heating", "paused", "complete", "idle"].includes(card.id) ? 1 : 2;
-    columns[column].append(d);
+    built[card.id] = d;
   }
+  balanceColumns(columns, built);
+  requestAnimationFrame(() => balanceColumns(columns, built));   /* again with the real, laid-out heights */
   if (live) updateStaticInfo(live);
   $("#tab-settings").textContent = ft("tab_settings");
   $("#tab-fx").textContent = ft("tab_fx");
@@ -1293,6 +1323,8 @@ function pill(id, cls, text) {
   const p = $(id); p.className = "pill " + cls; $("span", p).textContent = text;
 }
 function showLive(s) {
+  { const m = document.getElementById("moonmode"), lbl = {tunneled: "Tunneled", soc: "SoC", manual: lang === "it" ? "Manuale" : "Manual"}[s.moon_mode];
+    if (m) { m.hidden = !lbl; m.textContent = lbl || ""; m.title = lang === "it" ? "Dove viene letto Moonraker" : "Where Moonraker is read from"; } }
   live = s;
   drawStrip(s.frame || "");
   $("#live-state").textContent = s.wl_preview > 0 ? (lang === "it" ? "prova effetto WLED" : "WLED effect test") : (tr("state")[s.state] || s.state);
