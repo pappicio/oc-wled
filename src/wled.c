@@ -5,6 +5,7 @@
 #include <ctype.h>
 #include <dirent.h>
 #include <errno.h>
+#include <malloc.h>
 #include <math.h>
 #include <netinet/in.h>
 #include <poll.h>
@@ -2025,6 +2026,7 @@ static double last_good_at;
 
 static void *poll_loop(void *arg)
 {
+    double last_trim = 0;
     (void)arg;
     while (!stopping) {
         Status st;
@@ -2052,6 +2054,10 @@ static void *poll_loop(void *arg)
         engine_update_status(&show);
         ms = poll_interval_ms();
         pthread_mutex_unlock(&G);
+        if (now - last_trim >= 5.0) {   /* give the freed Moonraker JSON back to the system */
+            malloc_trim(0);
+            last_trim = now;
+        }
         sleep_s(ms / 1000.0);
     }
     return NULL;
@@ -2787,6 +2793,9 @@ int main(int argc, char **argv)
         else if (!strcmp(argv[k], "--port") && k + 1 < argc) port = atoi(argv[++k]);
         else if (!strcmp(argv[k], "--bind") && k + 1 < argc) bind_ip = argv[++k];
     }
+    /* one heap for all threads: poll/control/render/web threads would each keep their own arena */
+    mallopt(M_ARENA_MAX, 1);
+    mallopt(M_TRIM_THRESHOLD, 64 * 1024);
     pthread_mutexattr_init(&ma);
     pthread_mutexattr_settype(&ma, PTHREAD_MUTEX_RECURSIVE);
     pthread_mutex_init(&G, &ma);
