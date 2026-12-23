@@ -298,3 +298,8 @@ Some effects (Fire, Pacifica, Twinklefox) also recall animations made popular by
 
 OpenCreator WLED is **not affiliated with or endorsed by** the WLED or FastLED projects. "WLED" is used only to
 describe compatibility and where the ideas come from.
+
+## Variabile klipper
+`/api/status` espone `klipper`: `null` all'avvio (Klipper mai connesso), `1` connesso, `0` connesso prima e poi perso.
+Finche non e `1` la strip mostra solo l'effetto "Klipper in attesa" (nessun altro stato, overlay o copia di uno stato precedente).
+Le micro-cadute restano assorbite dall'isteresi (`lost_s`, `stable_s`). Il log activity riporta `klipper null/1/0` a ogni cambio stato.

@@ -1327,7 +1327,7 @@ function showLive(s) {
     if (m) { m.hidden = !lbl; m.textContent = lbl || ""; m.title = lang === "it" ? "Dove viene letto Moonraker" : "Where Moonraker is read from"; } }
   live = s;
   drawStrip(s.frame || "");
-  $("#live-state").textContent = s.wl_preview > 0 ? (lang === "it" ? "prova effetto WLED" : "WLED effect test") : (tr("state")[s.state] || s.state);
+  $("#live-state").textContent = s.wl_preview > 0 ? (lang === "it" ? "prova effetto WLED" : "WLED effect test") : (tr("state")[s.state] || s.state) + " · klipper: " + (s.klipper === null || s.klipper === undefined ? "null" : s.klipper);
   const p = s.printer, parts = [];
   if (p.connected) {
     const [ht, hg] = p.hotend, [bt, bg] = p.bed;

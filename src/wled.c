@@ -623,6 +623,7 @@ static struct {
     int heat_idle_ready;       /* outside printing: last heating check said ready (hysteresis) */
     double heat_sig;           /* targets seen when heat_idle_ready was set */
     int kl_ready;              /* Klipper considered ready (after hysteresis) */
+    int klipper;               /* link variable: -1 = null (not connected yet since start), 1 = connected, 0 = was connected, now lost */
     double kl_ready_since;     /* ready continuously since (0 = not ready now) */
     double kl_lost_since;      /* not ready continuously since (0 = ready now) */
     double kl_wait_since;      /* when we started waiting for Klipper */
@@ -780,13 +781,20 @@ static void decide(double now, char *state, Info *info)
     static char logged[16];
     kl_grace = 0;
     decide_inner(now, state, info);
+    /* single gate: while the klipper variable is not 1 (null at start, 0 after a loss) nothing but the "waiting for
+       Klipper" look may be drawn - no other state, no overlay, no grace copy of an older state */
+    if (!E.ov_on && E.klipper != 1) {
+        memset(info, 0, sizeof(*info));
+        snprintf(state, 16, "%s", state_enabled("klipper_wait") ? "klipper_wait" : "idle");
+        kl_grace = 0;
+    }
     if (!kl_grace && !E.ov_on) {
         snprintf(kl_last, sizeof(kl_last), "%s", state);
         kl_last_info = *info;
     }
     if (strcmp(logged, state) != 0) {   /* activity log: one line per state change, with why */
-        WLA("state %s -> %s (moonraker %s, klippy %s, print %s, filament %.1f%s%s)", logged[0] ? logged : "-", state,
-            E.status.connected ? "ok" : "down", E.status.klippy, E.status.print_state, E.status.filament_used,
+        WLA("state %s -> %s (klipper %s, moonraker %s, klippy %s, print %s, filament %.1f%s%s)", logged[0] ? logged : "-", state,
+            E.klipper < 0 ? "null" : E.klipper ? "1" : "0", E.status.connected ? "ok" : "down", E.status.klippy, E.status.print_state, E.status.filament_used,
             E.ov_on ? ", test" : "", kl_grace ? ", short Klipper drop ignored" : "");
         snprintf(logged, sizeof(logged), "%s", state);
     }
@@ -839,12 +847,14 @@ static void decide_inner(double now, char *state, Info *info)
         if (E.kl_ready) {
             if (!ready && now - E.kl_lost_since >= gn(cfg_sec("states.klipper_wait"), "lost_s")) {   /* really gone */
                 E.kl_ready = 0;
+                if (E.klipper != -1) E.klipper = 0;
                 WLD("klipper counted as lost (down for %.1f s)", now - E.kl_lost_since);
                 E.kl_wait_since = now;
                 E.kl_ok_until = 0;
             }
         } else if (ready && now - E.kl_ready_since >= gn(cfg_sec("states.klipper_ok"), "stable_s")) {   /* really back */
             E.kl_ready = 1;
+            E.klipper = 1;
             WLD("klipper counted as connected (stable for %.1f s)", now - E.kl_ready_since);
             /* "connected" effect only after a real wait (not a plugin restart with Klipper already up) */
             if (E.kl_wait_since > 0 && now - E.kl_wait_since >= gn(cfg_sec("states.klipper_ok"), "stable_s") + 1.0 && !strcmp(s->klippy, "ready"))
@@ -2171,7 +2181,11 @@ static void *render_loop(void *arg)
             offset = (int)gn(w, "offset");
             fps = (int)gn(jget(CFG, "engine"), "fps");
         }
-        if (enabled && host[0] && power && !(mono() < wl_prev_until)) {
+        /* first frames only when they cannot flash: LED count known (auto mode) and, with WLED reachable, brightness/on
+           already posted once - otherwise the strip shows a wrong-sized frame or jumps in brightness a moment later */
+        if (enabled && host[0] && power && !(mono() < wl_prev_until) &&
+            !((long)gn(jget(CFG, "wled"), "led_count") <= 0 && E.detected_leds <= 0) &&
+            !(info_ok && applied_power < 0)) {
             int i;
             out = fdup(&E.out);
             if (reverse)
@@ -2279,6 +2293,7 @@ static Json *daemon_status(void)
     jset(r, "moon_mode", jstr(moon_mode));
     jset(r, "enabled", jbool(gb(CFG, "enabled")));
     jset(r, "state", jstr(E.state));
+    jset(r, "klipper", E.klipper < 0 ? jnull() : jint(E.klipper));
     jset(r, "n", jint(engine_n()));
     jset(r, "frame", jstr(hex));
     free(hex);
@@ -2849,6 +2864,7 @@ int main(int argc, char **argv)
     custom_reload();
     status_init(&E.status);
     status_init(&moon_status);
+    E.klipper = -1;   /* null until Klipper has connected once */
     snprintf(E.state, sizeof(E.state), "idle");
     resolver_init(&MOON.res, 30.0);
     link_init(&LINK);
