@@ -449,6 +449,79 @@ static Json *wled_apply(const Json *data)
     return r;
 }
 
+/* ---------- boot look only (no network/LED changes, no reboot): effect + colour + brightness saved as WLED boot preset */
+static Json *wled_bootlook(const Json *data)
+{
+    char host[300], err[200], col[16];
+    int rr = 0, gg = 0, bb = 0, bri;
+    long long fx = 0, bri_pc = 50;
+    Json *st, *segs, *seg, *cols, *c, *cf, *def, *r;
+
+    wa_host(data, host, sizeof(host));
+    if (!host[0]) return wa_fail("nessun WLED scelto");
+    if (jget(data, "fx")) jto_int(jget(data, "fx"), &fx);
+    if (jget(data, "bri")) jto_int(jget(data, "bri"), &bri_pc);
+    py_str(jget(data, "color"), col, sizeof(col));
+    if (!is_color(col) || sscanf(col + 1, "%2x%2x%2x", &rr, &gg, &bb) != 3) return wa_fail("colore non valido");
+    if (fx < 0 || fx > 255) return wa_fail("effetto non valido");
+    bri_pc = bri_pc < 1 ? 1 : bri_pc > 100 ? 100 : bri_pc;
+    bri = (int)(bri_pc * 255 / 100);
+
+    /* one request: leave realtime (WLED ignores psave while our UDP stream is on), set the look, save it as preset */
+    st = jobj();
+    jset(st, "live", jbool(0));
+    jset(st, "on", jbool(1));
+    jset(st, "bri", jint(bri));
+    jset(st, "transition", jint(0));
+    segs = jarr();
+    seg = jobj();
+    jset(seg, "id", jint(0));
+    jset(seg, "fx", jint(fx));
+    cols = jarr();
+    c = jarr(); jpush(c, jint(rr)); jpush(c, jint(gg)); jpush(c, jint(bb)); jpush(cols, c);
+    c = jarr(); jpush(c, jint(0)); jpush(c, jint(0)); jpush(c, jint(0)); jpush(cols, c);
+    c = jarr(); jpush(c, jint(0)); jpush(c, jint(0)); jpush(c, jint(0)); jpush(cols, c);
+    jset(seg, "col", cols);
+    jpush(segs, seg);
+    jset(st, "seg", segs);
+    jset(st, "psave", jint(BOOT_PRESET));
+    jset(st, "n", jstr("OpenCreator boot"));
+    jset(st, "ib", jbool(1));
+    jset(st, "sb", jbool(0));
+    if (wa_post(host, "/json/state", st, err, sizeof(err)) != 0) { json_free(st); return wa_fail(err); }
+    json_free(st);
+    usleep(500 * 1000);
+
+    /* boot preset = ours */
+    cf = jobj();
+    def = jobj();
+    jset(def, "ps", jint(BOOT_PRESET));
+    jset(def, "on", jbool(1));
+    jset(def, "bri", jint(bri));
+    jset(cf, "def", def);
+    if (wa_post(host, "/json/cfg", cf, err, sizeof(err)) != 0) { json_free(cf); return wa_fail(err); }
+    json_free(cf);
+
+    {   /* remember the look in the plugin config */
+        Json *nw, *wl;
+        pthread_mutex_lock(&G);
+        nw = json_dup(CFG);
+        pthread_mutex_unlock(&G);
+        wl = jget(nw, "wled");
+        if (wl) {
+            jset(wl, "boot_effect", jint(fx));
+            jset(wl, "boot_color", jstr(col));
+            jset(wl, "boot_brightness", jint(bri_pc));
+        }
+        daemon_set_config(nw);
+        json_free(nw);
+    }
+    wlog("WLED boot look saved: fx %lld %s %lld%% (preset %d, boot preset set)", fx, col, bri_pc, BOOT_PRESET);
+    r = jobj();
+    jset(r, "ok", jbool(1));
+    return r;
+}
+
 /* ---------- effect preview on the real strip: pause plugin streaming, show the look, read colours back */
 
 /* full-strip colours (hex RRGGBB...) -> plugin frame coordinates (offset, reverse, plugin LED count),

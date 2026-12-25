@@ -2078,7 +2078,7 @@ static void *poll_loop(void *arg)
 /* Write the Klipper-waiting colour into WLED itself (preset 200 + "boot preset"), so that at the next power-up WLED starts in
    that colour on its own, before this plugin even runs. Done whenever the colour/brightness of the waiting state is saved
    (and once at start); nothing is written when it did not change. */
-static void wled_boot_sync(const char *host, int master)
+static void __attribute__((unused)) wled_boot_sync(const char *host, int master)
 {
     static char cached[400];
     static double retry_at;
@@ -2175,7 +2175,7 @@ static void *control_loop(void *arg)
         power = desired_power;
         pthread_mutex_unlock(&G);
         if (mono() < wl_prev_until) continue;
-        wled_boot_sync(host, master);
+        /* wled_boot_sync(host, master);  replaced by the "Boot Printer" card (/api/wled/bootlook) */
         if (power != applied_power || (power && master != applied_master)) {
             char body[100];
             Json *ws = link_fetch_path(&LINK, host, "/json/state", 3, err, sizeof(err));
@@ -2681,6 +2681,8 @@ static void handle_post(Req *rq)
         wake_up();
         jset(r, "ok", jbool(1));
         send_json(rq, 200, r);
+    } else if (!strcmp(path, "/api/wled/bootlook")) {
+        send_json(rq, 200, wled_bootlook(data));
     } else if (!strcmp(path, "/api/wled/apply")) {
         send_json(rq, 200, wled_apply(data));
     } else if (!strcmp(path, "/api/wled/check")) {
