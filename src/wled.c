@@ -2112,7 +2112,7 @@ static void wled_boot_sync(const char *host, int master)
     }
     if (!strcmp(sig, old)) { snprintf(cached, sizeof(cached), "%s", sig); return; }
     snprintf(body, sizeof(body),
-             "{\"on\":true,\"bri\":%d,\"seg\":[{\"id\":0,\"col\":[[%d,%d,%d]],\"fx\":0}],\"psave\":200,\"n\":\"OpenCreator boot\",\"ib\":true,\"sb\":true}",
+             "{\"live\":false,\"on\":true,\"bri\":%d,\"seg\":[{\"id\":0,\"col\":[[%d,%d,%d]],\"fx\":0}],\"psave\":200,\"n\":\"OpenCreator boot\",\"ib\":true,\"sb\":true}",
              master, r, g, b);
     if (link_post_state(&LINK, host, body, err, sizeof(err)) != 0) { wlog("WLED boot look not saved: %s", err); retry_at = mono() + 30.0; return; }
     snprintf(body, sizeof(body), "{\"def\":{\"ps\":200,\"on\":true,\"bri\":%d}}", master);
