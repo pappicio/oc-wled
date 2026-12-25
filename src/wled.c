@@ -2073,6 +2073,52 @@ static void *poll_loop(void *arg)
     return NULL;
 }
 
+
+/* While the plugin is waiting for Klipper, write the same look into WLED itself (preset 200 + "boot preset"), so that at the
+   next power-up WLED starts in that colour on its own, before this plugin even runs. Only when something changed. */
+static void wled_boot_sync(const char *host, int master)
+{
+    static char cached[400];
+    static double retry_at;
+    char sig[400], old[400] = "", body[400], err[100], path[620];
+    int r, g, b;
+    C3 col;
+    double lvl;
+    const Json *st, *w;
+    FILE *f;
+    if (mono() < retry_at) return;
+    pthread_mutex_lock(&G);
+    w = jget(CFG, "wled");
+    if (strcmp(gs(w, "device"), "wled") != 0 || !gb(w, "boot_sync") || strcmp(E.state, "klipper_wait") != 0) {
+        pthread_mutex_unlock(&G);
+        return;
+    }
+    st = cfg_sec("states.klipper_wait");
+    col = hexc(gs(st, "color"));
+    lvl = level_of(st) * 0.6;   /* the waiting look breathes between 15 % and 100 %: a fixed colour at about its middle */
+    r = (int)(col.r * lvl + 0.5);
+    g = (int)(col.g * lvl + 0.5);
+    b = (int)(col.b * lvl + 0.5);
+    pthread_mutex_unlock(&G);
+    snprintf(sig, sizeof(sig), "%s|%d,%d,%d|%d", host, r, g, b, master);
+    if (!strcmp(sig, cached)) return;
+    snprintf(path, sizeof(path), "%s/wled_boot.sig", DATA);
+    if ((f = fopen(path, "r")) != NULL) {
+        if (fgets(old, sizeof(old), f)) old[strcspn(old, "\n")] = 0;
+        fclose(f);
+    }
+    if (!strcmp(sig, old)) { snprintf(cached, sizeof(cached), "%s", sig); return; }
+    snprintf(body, sizeof(body),
+             "{\"on\":true,\"bri\":%d,\"seg\":[{\"id\":0,\"col\":[[%d,%d,%d]],\"fx\":0}],\"psave\":200,\"n\":\"OpenCreator boot\",\"ib\":true,\"sb\":true}",
+             master, r, g, b);
+    if (link_post_state(&LINK, host, body, err, sizeof(err)) != 0) { wlog("WLED boot look not saved: %s", err); retry_at = mono() + 30.0; return; }
+    snprintf(body, sizeof(body), "{\"def\":{\"ps\":200,\"on\":true,\"bri\":%d}}", master);
+    if (link_post_path(&LINK, host, "/json/cfg", body, err, sizeof(err)) != 0) { wlog("WLED boot preset not set: %s", err); retry_at = mono() + 30.0; return; }
+    if ((f = fopen(path, "w")) != NULL) { fprintf(f, "%s\n", sig); fclose(f); }
+    snprintf(cached, sizeof(cached), "%s", sig);
+    wlog("WLED will start at power-up in the waiting colour (%d,%d,%d)", r, g, b);
+}
+
 static void *control_loop(void *arg)
 {
     (void)arg;
@@ -2124,6 +2170,7 @@ static void *control_loop(void *arg)
         power = desired_power;
         pthread_mutex_unlock(&G);
         if (mono() < wl_prev_until) continue;
+        wled_boot_sync(host, master);
         if (power != applied_power || (power && master != applied_master)) {
             char body[100];
             Json *ws = link_fetch_path(&LINK, host, "/json/state", 3, err, sizeof(err));
@@ -2181,11 +2228,10 @@ static void *render_loop(void *arg)
             offset = (int)gn(w, "offset");
             fps = (int)gn(jget(CFG, "engine"), "fps");
         }
-        /* first frames only when they cannot flash: LED count known (auto mode) and, with WLED reachable, brightness/on
-           already posted once - otherwise the strip shows a wrong-sized frame or jumps in brightness a moment later */
+        /* first frame only once the LED count is known (auto mode): before that it would be drawn with a wrong size.
+           (No wait for the on/brightness check any more: it can take seconds and WLED shows its own colours meanwhile) */
         if (enabled && host[0] && power && !(mono() < wl_prev_until) &&
-            !((long)gn(jget(CFG, "wled"), "led_count") <= 0 && E.detected_leds <= 0) &&
-            !(info_ok && applied_power < 0)) {
+            !((long)gn(jget(CFG, "wled"), "led_count") <= 0 && E.detected_leds <= 0)) {
             int i;
             out = fdup(&E.out);
             if (reverse)
