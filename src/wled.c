@@ -2074,8 +2074,9 @@ static void *poll_loop(void *arg)
 }
 
 
-/* While the plugin is waiting for Klipper, write the same look into WLED itself (preset 200 + "boot preset"), so that at the
-   next power-up WLED starts in that colour on its own, before this plugin even runs. Only when something changed. */
+/* Write the Klipper-waiting colour into WLED itself (preset 200 + "boot preset"), so that at the next power-up WLED starts in
+   that colour on its own, before this plugin even runs. Done whenever the colour/brightness of the waiting state is saved
+   (and once at start); nothing is written when it did not change. */
 static void wled_boot_sync(const char *host, int master)
 {
     static char cached[400];
@@ -2089,13 +2090,15 @@ static void wled_boot_sync(const char *host, int master)
     if (mono() < retry_at) return;
     pthread_mutex_lock(&G);
     w = jget(CFG, "wled");
-    if (strcmp(gs(w, "device"), "wled") != 0 || !gb(w, "boot_sync") || strcmp(E.state, "klipper_wait") != 0) {
+    if (strcmp(gs(w, "device"), "wled") != 0 || !gb(w, "boot_sync") || applied_power != 1) {   /* strip off: do not turn it on */
         pthread_mutex_unlock(&G);
         return;
     }
     st = cfg_sec("states.klipper_wait");
     col = hexc(gs(st, "color"));
-    lvl = level_of(st) * 0.6;   /* the waiting look breathes between 15 % and 100 %: a fixed colour at about its middle */
+    /* fixed colour at the MEAN brightness of the waiting effect: breathe swings 15 %..100 % of the level (mean 57.5 %),
+       solid / rainbow stay at the level */
+    lvl = level_of(st) * (!strcmp(gs(st, "effect"), "breathe") ? (0.15 + 1.0) / 2.0 : 1.0);
     r = (int)(col.r * lvl + 0.5);
     g = (int)(col.g * lvl + 0.5);
     b = (int)(col.b * lvl + 0.5);
