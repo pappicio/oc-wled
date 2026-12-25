@@ -2235,7 +2235,7 @@ static void *render_loop(void *arg)
         }
         /* first frame only once the LED count is known (auto mode): before that it would be drawn with a wrong size.
            (No wait for the on/brightness check any more: it can take seconds and WLED shows its own colours meanwhile) */
-        if (enabled && host[0] && power && wled_seen && !(mono() < wl_prev_until) &&
+        if (enabled && host[0] && power && wled_seen && (E.klipper != -1 || E.ov_on) && !(mono() < wl_prev_until) &&
             !((long)gn(jget(CFG, "wled"), "led_count") <= 0 && E.detected_leds <= 0)) {
             int i;
             out = fdup(&E.out);
