@@ -226,7 +226,7 @@ const T = {
     "t.test_x": "Test X · X1 + X2", "t.test_y": "Test Y · segmento centrale", "t.test_diagonal": "Test diagonale · X + Y",
     "t.paused": "Prova pausa", "t.complete": "Prova fine stampa", "t.cancelled": "Prova annullata", "t.cooldown": "Prova raffreddamento", "t.error": "Prova errore", "t.idle": "Prova riposo",
     "c.wled": "Collegamento WLED", "c.heating": "Riscaldamento", "c.ready": "Temperatura raggiunta", "c.printing": "Stampa", "c.paused": "Pausa",
-    "c.boot_printer": "Boot Printer", "d.boot_printer": "Luce all'accensione della stampante, gestita interamente da WLED (preset di avvio). Il plugin entra solo quando Klipper si è connesso la prima volta.", "bp.fx": "Effetto WLED", "bp.color": "Colore", "bp.bri": "Luminosità", "bp.save": "Salva in WLED", "bp.prev": "Anteprima (10 s)", "bp.stop": "Ferma", "bp.load": "Leggi effetti da WLED", "bp.noinfo": "WLED non raggiungibile: controlla l'host e premi il tasto.", "bp.saving": "Salvataggio…", "bp.ok": "Salvato in WLED: all'accensione parte da solo.", "bp.err": "Errore: {e}",
+    "c.boot_printer": "Boot Printer", "d.boot_printer": "Luce all'accensione della stampante, gestita interamente da WLED (preset di avvio). Il plugin entra solo quando Klipper si è connesso la prima volta.", "bp.fx": "Effetto WLED", "bp.color": "Colore", "bp.bri": "Luminosità", "bp.save": "Salva in WLED", "bp.prev": "Anteprima (10 s)", "bp.stop": "Ferma", "bp.load": "Leggi effetti da WLED", "bp.reading": "Lettura degli effetti da WLED in corso…", "bp.noinfo": "WLED non raggiungibile: controlla l'host e premi il tasto.", "bp.saving": "Salvataggio…", "bp.ok": "Salvato in WLED: all'accensione parte da solo.", "bp.err": "Errore: {e}",
     "c.complete": "Stampa finita", "c.cancelled": "Stampa annullata", "c.cooldown": "Raffreddamento", "c.error": "Errore", "c.idle": "A riposo", "f.tol_c": "Tolleranza temperatura", "h.tol_c": "Solo il tool montato (e il piatto). Riscaldamento finché è sotto target − tolleranza; raggiunto il target, in stampa le temperature non si guardano più fino a pausa/fine/annullo (o se il target sale).", "f.lost_s": "Klipper giù da (s)", "h.lost_s": "Klipper deve restare non disponibile per questi secondi prima di tornare in attesa: un'interrogazione persa non cambia l'effetto.", "f.stable_s": "Klipper stabile da (s)", "h.stable_s": "Klipper deve restare pronto per questi secondi prima di dirlo connesso: evita lampi verdi durante l'avvio.", "c.klipper_wait": "Klipper non connesso", "c.klipper_ok": "Klipper connesso", "t.klipper_wait": "Prova attesa Klipper", "t.klipper_ok": "Prova Klipper connesso", "o.flash": "Lampeggio", "f.period_s_wait": "Velocità respiro (s)", "d.klipper_wait": "Finché Moonraker/Klipper non risponde (accensione, riavvio firmware). Resta finché Klipper non è pronto.", "d.klipper_ok": "Per qualche secondo quando Klipper diventa pronto, poi si passa a riposo.", "c.advanced": "Avanzate", "d.paused": "Mentre la stampa è in pausa.", "d.cancelled": "Quando una stampa viene annullata, poi si passa al raffreddamento.",
     "d.wled": "Indirizzo della strip e numero di LED. In WLED attiva Config → Sync → Receive UDP realtime.",
     "d.heating": "Prima del via: dal bianco al rosso mentre l'hotend sale verso il target (e arancio per il piatto).",
@@ -265,7 +265,7 @@ const T = {
     "t.test_x": "Test X · X1 + X2", "t.test_y": "Test Y · centre segment", "t.test_diagonal": "Diagonal test · X + Y",
     "t.paused": "Test paused", "t.complete": "Test complete", "t.cancelled": "Test cancelled", "t.cooldown": "Test cooldown", "t.error": "Test error", "t.idle": "Test idle",
     "c.wled": "WLED connection", "c.heating": "Heating", "c.ready": "Target reached", "c.printing": "Printing", "c.paused": "Paused",
-    "c.boot_printer": "Boot Printer", "d.boot_printer": "Light when the printer powers on, handled entirely by WLED (boot preset). The plugin only takes over once Klipper has connected for the first time.", "bp.fx": "WLED effect", "bp.color": "Colour", "bp.bri": "Brightness", "bp.save": "Save to WLED", "bp.prev": "Preview (10 s)", "bp.stop": "Stop", "bp.load": "Read effects from WLED", "bp.noinfo": "WLED unreachable: check the host and press the button.", "bp.saving": "Saving…", "bp.ok": "Saved to WLED: it starts by itself at power-on.", "bp.err": "Error: {e}",
+    "c.boot_printer": "Boot Printer", "d.boot_printer": "Light when the printer powers on, handled entirely by WLED (boot preset). The plugin only takes over once Klipper has connected for the first time.", "bp.fx": "WLED effect", "bp.color": "Colour", "bp.bri": "Brightness", "bp.save": "Save to WLED", "bp.prev": "Preview (10 s)", "bp.stop": "Stop", "bp.load": "Read effects from WLED", "bp.reading": "Reading effects from WLED…", "bp.noinfo": "WLED unreachable: check the host and press the button.", "bp.saving": "Saving…", "bp.ok": "Saved to WLED: it starts by itself at power-on.", "bp.err": "Error: {e}",
     "c.complete": "Print complete", "c.cancelled": "Print cancelled", "c.cooldown": "Cooldown", "c.error": "Error", "c.idle": "Idle", "f.tol_c": "Temperature tolerance", "h.tol_c": "Only the mounted tool (and the bed). Heating while below target − tolerance; once reached, during a print temperatures are not checked again until pause/end/cancel (or a raised target).", "f.lost_s": "Klipper down for (s)", "h.lost_s": "Klipper must stay unavailable this long before going back to waiting: a missed poll does not change the effect.", "f.stable_s": "Klipper stable for (s)", "h.stable_s": "Klipper must stay ready this long before it counts as connected: avoids green flashes during boot.", "c.klipper_wait": "Klipper not connected", "c.klipper_ok": "Klipper connected", "t.klipper_wait": "Test waiting for Klipper", "t.klipper_ok": "Test Klipper connected", "o.flash": "Flash", "f.period_s_wait": "Breathe speed (s)", "d.klipper_wait": "While Moonraker/Klipper is not answering (power-on, firmware restart). Stays until Klipper is ready.", "d.klipper_ok": "For a few seconds when Klipper becomes ready, then back to idle.", "c.advanced": "Advanced", "d.paused": "While the print is paused.", "d.cancelled": "When a print is cancelled, then moves on to cooldown.",
     "d.wled": "Strip address and LED count. In WLED enable Config → Sync → Receive UDP realtime.",
     "d.heating": "Before the print: white to red as the hotend climbs to target (orange for the bed).",
@@ -1546,9 +1546,9 @@ function bootCard() {
   const msg = el("div", {class: "bpmsg " + (BP.cls || "")}, BP.msg);
   const say = (cls, t) => { BP.cls = cls; BP.msg = t; msg.className = "bpmsg " + cls; msg.textContent = t; };
   if (!fxs.length) {
-    f.append(el("div", {class: "bpmsg"}, tr("bp.noinfo")));
-    d.append(f, el("div", {class: "tests"}, el("button", {onclick: () => { WL.info = null; BP.tried = false; bpLoad(); }}, tr("bp.load"))));
     if (cfg.wled.host) bpLoad();
+    f.append(el("div", {class: "bpmsg"}, BP.loading ? "⏳ " + tr("bp.reading") : tr("bp.noinfo")));
+    d.append(f, el("div", {class: "tests"}, el("button", {disabled: BP.loading ? "" : null, onclick: () => { WL.info = null; BP.tried = false; BP.loading = false; render(); }}, tr("bp.load"))));
     return d;
   }
   const sel = el("select", {onchange: e => { B.fx = Number(e.target.value); }});
@@ -1559,12 +1559,25 @@ function bootCard() {
   f.append(row(tr("bp.color"), el("input", {type: "color", value: B.color, oninput: e => { B.color = e.target.value; }})));
   f.append(row(tr("bp.bri"), el("span", {}, el("input", {type: "range", min: 1, max: 100, value: B.bri, oninput: e => { B.bri = Number(e.target.value); out.textContent = B.bri + "%"; }}), out)));
   const payload = () => ({host: cfg.wled.host, fx: B.fx, color: B.color, bri: B.bri});
-  const tests = el("div", {class: "tests"},
-    el("button", {onclick: async () => {
-      try { const r = await api("/api/wled/preview", Object.assign(payload(), {seconds: 10})); if (!r.ok) throw new Error(r.error); say("", ""); }
-      catch (e) { say("bad", tr("bp.err", {e: e.message})); }
-    }}, tr("bp.prev")),
-    el("button", {onclick: async () => { try { await api("/api/wled/preview/stop", {}); } catch (_) {} }}, tr("bp.stop")),
+  const bPrev = el("button", {}, tr("bp.prev")), bStop = el("button", {}, tr("bp.stop"));
+  const setPrev = on => {
+    BP.prev = on;
+    bPrev.disabled = on; bStop.disabled = !on;
+    f.querySelectorAll("select, input").forEach(x => { x.disabled = on; });
+    d.querySelectorAll(".tests .primary").forEach(x => { x.disabled = on; });
+  };
+  const endPrev = () => { clearTimeout(BP.timer); BP.timer = null; setPrev(false); };
+  bPrev.onclick = async () => {
+    setPrev(true);
+    try {
+      const r = await api("/api/wled/preview", Object.assign(payload(), {seconds: 10}));
+      if (!r.ok) throw new Error(r.error);
+      say("", "");
+      clearTimeout(BP.timer); BP.timer = setTimeout(endPrev, r.seconds * 1000);
+    } catch (e) { endPrev(); say("bad", tr("bp.err", {e: e.message})); }
+  };
+  bStop.onclick = async () => { try { await api("/api/wled/preview/stop", {}); } catch (_) {} endPrev(); };
+  const tests = el("div", {class: "tests"}, bPrev, bStop,
     el("button", {class: "primary", onclick: async () => {
       say("", tr("bp.saving"));
       try {
@@ -1574,6 +1587,7 @@ function bootCard() {
       } catch (e) { say("bad", tr("bp.err", {e: e.message})); }
     }}, tr("bp.save")));
   d.append(f, tests, msg);
+  setPrev(!!BP.prev && !!BP.timer);
   return d;
 }
 
