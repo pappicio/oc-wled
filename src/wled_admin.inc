@@ -347,6 +347,7 @@ static Json *wled_apply(const Json *data)
 
     /* --- 1) look now, saved as boot preset (before the reboot) */
     st = jobj();
+    jset(st, "live", jbool(0));      /* WLED ignores psave while it is in realtime (our UDP stream) */
     jset(st, "on", jbool(1));
     jset(st, "bri", jint(bri));
     jset(st, "transition", jint(0));
@@ -365,6 +366,7 @@ static Json *wled_apply(const Json *data)
     json_free(st);
     usleep(300 * 1000);
     ps = jobj();
+    jset(ps, "live", jbool(0));      /* the stream may have put WLED back in realtime meanwhile */
     jset(ps, "psave", jint(BOOT_PRESET));
     jset(ps, "n", jstr("OpenCreator boot"));
     jset(ps, "ib", jbool(1));
