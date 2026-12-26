@@ -19,7 +19,7 @@ mkdir -p "$DATA_DIR"
 # The daemon is native: scripts/oc-wled (build with 'make', see README).
 BIN="$PLUGIN_DIR/scripts/oc-wled"
 [ -f "$BIN" ] || { echo "[OpenCreator WLED] ERROR: native binary missing: $BIN (run 'make' first)."; exit 1; }
-chmod 755 "$BIN" "$PLUGIN_DIR/scripts/start.sh" 2>/dev/null || true
+chmod 755 "$PLUGIN_DIR/scripts/start.sh" 2>/dev/null || true
 
 # The web page and the Mainsail menu are read by the web server, not as root.
 chmod 755 "$PLUGIN_DIR" "$PLUGIN_DIR/web" 2>/dev/null || true
