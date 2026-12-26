@@ -1,0 +1,91 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1120 690" font-family="Segoe UI,Roboto,Helvetica,Arial,sans-serif">
+<rect width="1120" height="690" fill="#fff"/>
+<text x="30" y="42" fill="#1f2937" font-size="22" text-anchor="start" font-weight="700">WLED strip wiring: separate 5 V supply, common GND</text>
+<rect x="18" y="72" width="500" height="310" rx="14" fill="#fef2f2" stroke="#dc2626" stroke-width="2" stroke-dasharray="8 6"/>
+<text x="36" y="100" fill="#b91c1c" font-size="15" text-anchor="start" font-weight="700">230 V AC: dangerous, unplug before touching</text>
+<rect x="36" y="140" width="140" height="200" rx="10" fill="#eef2f7" stroke="#64748b" stroke-width="2"/>
+<text x="106" y="172" fill="#1f2937" font-size="15" text-anchor="middle" font-weight="700">Mains</text>
+<rect x="270" y="140" width="230" height="200" rx="10" fill="#eef2f7" stroke="#64748b" stroke-width="2"/>
+<text x="385" y="172" fill="#1f2937" font-size="15" text-anchor="middle" font-weight="700">5 V power supply</text>
+<text x="385" y="194" fill="#1f2937" font-size="13" text-anchor="middle" font-weight="400">3 A minimum, see table</text>
+<text x="160" y="235" fill="#1f2937" font-size="15" text-anchor="end" font-weight="400">L</text>
+<text x="286" y="235" fill="#1f2937" font-size="15" text-anchor="start" font-weight="400">L</text>
+<circle cx="176" cy="230" r="5" fill="#334155"/>
+<circle cx="270" cy="230" r="5" fill="#334155"/>
+<path d="M176 230H270" fill="none" stroke="#92400e" stroke-width="4" stroke-linejoin="round" />
+<text x="160" y="270" fill="#1f2937" font-size="15" text-anchor="end" font-weight="400">N</text>
+<text x="286" y="270" fill="#1f2937" font-size="15" text-anchor="start" font-weight="400">N</text>
+<circle cx="176" cy="265" r="5" fill="#334155"/>
+<circle cx="270" cy="265" r="5" fill="#334155"/>
+<path d="M176 265H270" fill="none" stroke="#2563eb" stroke-width="4" stroke-linejoin="round" />
+<text x="160" y="305" fill="#1f2937" font-size="15" text-anchor="end" font-weight="400">PE</text>
+<text x="286" y="305" fill="#1f2937" font-size="15" text-anchor="start" font-weight="400">PE</text>
+<circle cx="176" cy="300" r="5" fill="#334155"/>
+<circle cx="270" cy="300" r="5" fill="#334155"/>
+<path d="M176 300H270" fill="none" stroke="#16a34a" stroke-width="4" stroke-linejoin="round" />
+<path d="M176 300H270" fill="none" stroke="#facc15" stroke-width="4" stroke-linejoin="round" stroke-dasharray="10 10"/>
+<text x="484" y="235" fill="#1f2937" font-size="15" text-anchor="end" font-weight="400">+5V</text>
+<text x="484" y="305" fill="#1f2937" font-size="15" text-anchor="end" font-weight="400">GND</text>
+<path d="M500 230H870" fill="none" stroke="#dc2626" stroke-width="4" stroke-linejoin="round" />
+<path d="M500 300H870" fill="none" stroke="#111827" stroke-width="4" stroke-linejoin="round" />
+<circle cx="500" cy="230" r="5" fill="#334155"/>
+<circle cx="500" cy="300" r="5" fill="#334155"/>
+<rect x="545" y="220" width="56" height="20" fill="#fff" stroke="#111827" stroke-width="2"/>
+<path d="M545 230H601" stroke="#111827" stroke-width="2"/>
+<text x="573" y="210" fill="#1f2937" font-size="14" text-anchor="middle" font-weight="400">fuse</text>
+<path d="M800 230V258" fill="none" stroke="#111827" stroke-width="4" stroke-linejoin="round" />
+<path d="M800 270V300" fill="none" stroke="#111827" stroke-width="4" stroke-linejoin="round" />
+<path d="M780 258H820M780 270H820" stroke="#111827" stroke-width="4"/>
+<circle cx="800" cy="230" r="5" fill="#dc2626"/>
+<circle cx="800" cy="300" r="5" fill="#111827"/>
+<text x="772" y="262" fill="#1f2937" font-size="14" text-anchor="end" font-weight="400">1000 &#181;F</text>
+<text x="772" y="280" fill="#1f2937" font-size="13" text-anchor="end" font-weight="400">10 V</text>
+<text x="786" y="252" fill="#1f2937" font-size="15" text-anchor="start" font-weight="700">+</text>
+<rect x="870" y="140" width="225" height="300" rx="10" fill="#eef2f7" stroke="#64748b" stroke-width="2"/>
+<text x="982" y="172" fill="#1f2937" font-size="15" text-anchor="middle" font-weight="700">LED strip</text>
+<text x="982" y="193" fill="#1f2937" font-size="13" text-anchor="middle" font-weight="400">5 V, WS2812B / SK6812</text>
+<circle cx="870" cy="230" r="5" fill="#334155"/>
+<circle cx="870" cy="300" r="5" fill="#334155"/>
+<circle cx="870" cy="370" r="5" fill="#334155"/>
+<text x="886" y="235" fill="#1f2937" font-size="15" text-anchor="start" font-weight="400">+5V</text>
+<text x="886" y="305" fill="#1f2937" font-size="15" text-anchor="start" font-weight="400">GND</text>
+<text x="886" y="375" fill="#1f2937" font-size="15" text-anchor="start" font-weight="400">DIN (input side)</text>
+<rect x="888" y="398" width="24" height="24" rx="4" fill="#ef4444"/>
+<rect x="921" y="398" width="24" height="24" rx="4" fill="#f59e0b"/>
+<rect x="954" y="398" width="24" height="24" rx="4" fill="#84cc16"/>
+<rect x="987" y="398" width="24" height="24" rx="4" fill="#06b6d4"/>
+<rect x="1020" y="398" width="24" height="24" rx="4" fill="#6366f1"/>
+<rect x="1053" y="398" width="24" height="24" rx="4" fill="#d946ef"/>
+<rect x="530" y="440" width="220" height="200" rx="10" fill="#eef2f7" stroke="#64748b" stroke-width="2"/>
+<text x="640" y="520" fill="#1f2937" font-size="15" text-anchor="middle" font-weight="700">ESP32 with WLED</text>
+<text x="640" y="541" fill="#1f2937" font-size="13" text-anchor="middle" font-weight="400">near the start of the strip</text>
+<circle cx="590" cy="440" r="5" fill="#334155"/>
+<circle cx="680" cy="440" r="5" fill="#334155"/>
+<text x="590" y="464" fill="#1f2937" font-size="15" text-anchor="middle" font-weight="400">GND</text>
+<text x="680" y="464" fill="#1f2937" font-size="15" text-anchor="middle" font-weight="400">5V / VIN</text>
+<path d="M590 300V440" fill="none" stroke="#111827" stroke-width="4" stroke-linejoin="round" />
+<circle cx="590" cy="300" r="5" fill="#111827"/>
+<path d="M680 230V290A10 10 0 0 1 680 310V440" fill="none" stroke="#dc2626" stroke-width="4" stroke-linejoin="round" />
+<circle cx="680" cy="230" r="5" fill="#dc2626"/>
+<text x="735" y="595" fill="#1f2937" font-size="15" text-anchor="end" font-weight="400">GPIO data</text>
+<circle cx="750" cy="590" r="5" fill="#334155"/>
+<path d="M750 590H800V370H812" fill="none" stroke="#16a34a" stroke-width="4" stroke-linejoin="round" />
+<rect x="812" y="360" width="40" height="20" fill="#fff" stroke="#111827" stroke-width="2"/>
+<path d="M852 370H870" fill="none" stroke="#16a34a" stroke-width="4" stroke-linejoin="round" />
+<text x="832" y="350" fill="#1f2937" font-size="14" text-anchor="middle" font-weight="400">330 &#937;</text>
+<text x="30" y="430" fill="#1f2937" font-size="16" text-anchor="start" font-weight="700">Rules</text>
+<circle cx="36" cy="452" r="3" fill="#64748b"/>
+<text x="48" y="457" fill="#1f2937" font-size="14" text-anchor="start" font-weight="400">GND of supply, ESP32 and strip all together</text>
+<circle cx="36" cy="479" r="3" fill="#64748b"/>
+<text x="48" y="484" fill="#1f2937" font-size="14" text-anchor="start" font-weight="400">The strip current never goes through the ESP32</text>
+<circle cx="36" cy="506" r="3" fill="#64748b"/>
+<text x="48" y="511" fill="#1f2937" font-size="14" text-anchor="start" font-weight="400">5 V to the 5V / VIN pin, never to 3V3</text>
+<circle cx="36" cy="533" r="3" fill="#64748b"/>
+<text x="48" y="538" fill="#1f2937" font-size="14" text-anchor="start" font-weight="400">Unplug the USB while the supply is connected</text>
+<circle cx="36" cy="560" r="3" fill="#64748b"/>
+<text x="48" y="565" fill="#1f2937" font-size="14" text-anchor="start" font-weight="400">Data goes into DIN: follow the arrows on the strip</text>
+<circle cx="36" cy="587" r="3" fill="#64748b"/>
+<text x="48" y="592" fill="#1f2937" font-size="14" text-anchor="start" font-weight="400">Over about 150 LEDs: +5V and GND at the far end too</text>
+<circle cx="36" cy="614" r="3" fill="#64748b"/>
+<text x="48" y="619" fill="#1f2937" font-size="14" text-anchor="start" font-weight="400">PE to the metal case, if the supply has it</text>
+</svg>

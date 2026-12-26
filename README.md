@@ -1,5 +1,9 @@
 # OpenCreator WLED
 
+<img src="https://repository-images.githubusercontent.com/1488953313/68d5a43e-d620-4942-9d71-8ccb3f9952b5" alt="OpenCreator WLED" width="700">
+
+<img src="docs/web-page.png" alt="Settings page with the live preview of the strip" width="700">
+
 > **Native build (0.5.0)**: the resident daemon is C (`src/`), about 2 MB of RAM instead of a Python process.
 > Build it on the PC with the Ingenic toolchain, the binary lands in `scripts/oc-wled`:
 > `make clean && make CROSS_COMPILE=/path/to/mips-xburst2-linux-gnu-`
@@ -17,17 +21,74 @@ The plugin does not drive the LEDs directly: it sends the colours over WiFi to a
 - **WLED installed on it**: the easiest way is the web installer at [install.wled.me](https://install.wled.me)
   (Chrome or Edge, board connected over USB). WLED **0.14 or newer** is recommended: the **WLED** tab of the plugin
   uses its JSON configuration API.
-- **An addressable LED strip** supported by WLED (WS2812B, SK6812, WS2815, ...) with its own **power supply**
-  sized for the strip (5 V or 12 V as the strip needs; do not power a long strip from the ESP's USB or 3.3 V pin).
-  Connect the grounds of the power supply and the ESP together. The data line usually works wired straight to the
-  ESP pin set in WLED; only if the strip stays dark or flickers in the tests, try a level shifter (3.3 V → 5 V) on
-  the data line.
+- **An addressable LED strip** supported by WLED (WS2812B, SK6812, WS2815, ...).
+- **A separate power supply for the strip: 5 V, at least 3 A**, more for long strips. See [Wiring and power](#wiring-and-power).
 - **WLED connected to the same network as the printer** (first WiFi setup from the WLED access point
   `WLED-AP`, or during the web install).
 - The Creator 5 running OpenCreator, in SoC or tunneled mode.
 
 Once WLED is on the network, everything else (IP, name, LED count, data pin, power-on light) can be set from the
 **WLED** tab of the plugin, see *WLED setup* below.
+
+## Wiring and power
+
+> **230 V can kill.** Unplug everything before touching the wires. If you are not used to working with mains voltage,
+> use a closed 5 V adapter: there is no 230 V wire to connect.
+
+![Wiring of power supply, ESP32 and LED strip](docs/wiring.svg)
+
+### How many amperes
+
+An RGB LED takes up to about 60 mA at full white. **3 A is the minimum**, right for short strips; a long one needs more:
+
+| LEDs | All white at 100 % | 5 V supply |
+|---|---|---|
+| up to 50 | 3 A | 3 A (minimum) |
+| 60 | 3.6 A | 5 A |
+| 100 | 6 A | 8 A |
+| 150 | 9 A | 12 A |
+| 234 (a whole "C" around the printer) | 14 A | 18 A |
+
+Effects usually take much less, because few LEDs are full white together. But **oc-wled switches off the automatic
+current limiter of WLED**: nothing protects a supply that is too small. With a smaller one keep brightness low and avoid
+white backgrounds; if the strip flickers, turns reddish or WLED restarts, the supply is not enough.
+
+12 V strips (WS2815...): 12 V supply for the strip, and a 12 V to 5 V converter for the ESP. Never 12 V on the ESP.
+
+### Where to put the supply
+
+- **Outside the printer (easier and safer)**: a closed 5 V adapter with its own plug. Only the 5 V cable goes to the
+  printer.
+- **Inside the printer**: a closed or metal case supply, only if you know how to work on 230 V. Insulated terminals with
+  their cover, PE to the case of the supply and to the metal frame, cables fixed and away from moving and hot parts, room
+  for air. Do not take the 5 V from the printer's own boards.
+
+### Connections
+
+| From | To |
+|---|---|
+| Supply +5V | fuse, then strip +5V and ESP `5V` / `VIN` pin |
+| Supply GND | strip GND **and** ESP GND (common ground: without it the data does not work) |
+| ESP data pin | 330 ohm resistor, then strip `DIN` |
+
+- **Data pin**: the one set in the **WLED** tab of the plugin. Default of WLED: **GPIO16** on ESP32, S2 and S3,
+  **GPIO2** on ESP32-C3 and ESP8266 (`D4` on a D1 Mini). Check that your board has that pin free.
+- **USB**: unplug it when the supply is connected, on many boards the two 5 V are joined.
+- **Capacitor**: 1000 uF, 10 V or more, between +5V and GND at the start of the strip. The stripe on it goes to GND.
+- **Fuse** on +5V: above the current you use, but not above what the supply and the wires can carry.
+- **Wires**: thick and short for +5V and GND (for example 0.75 mm2 up to 5 A, 1.5 mm2 up to 15 A); keep the data wire
+  short. Copper tracks of the strip are thin: over about 150 LEDs bring +5V and GND to the far end too.
+- **Level shifter** (3.3 V to 5 V, for example 74AHCT125): usually not needed with a short data wire. Add it if the strip
+  stays dark or flickers in the tests.
+
+### First start
+
+1. With everything unplugged, check + and - with a multimeter: reversed, they burn strip and ESP.
+2. Measure 5 V at the supply before connecting the strip.
+3. Start with low brightness, then try the effects from the page. Supply, wires and connectors must stay just warm.
+
+More: [WLED wiring guide](https://kno.wled.ge/advanced/wiring/). You do the wiring at your own risk: no responsibility is
+taken for damage or injuries.
 
 ## Effects
 
