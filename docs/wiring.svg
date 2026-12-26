@@ -7,7 +7,7 @@
 <text x="106" y="172" fill="#1f2937" font-size="15" text-anchor="middle" font-weight="700">Mains</text>
 <rect x="270" y="140" width="230" height="200" rx="10" fill="#eef2f7" stroke="#64748b" stroke-width="2"/>
 <text x="385" y="172" fill="#1f2937" font-size="15" text-anchor="middle" font-weight="700">5 V power supply</text>
-<text x="385" y="194" fill="#1f2937" font-size="13" text-anchor="middle" font-weight="400">3 A minimum, see table</text>
+<text x="385" y="194" fill="#1f2937" font-size="13" text-anchor="middle" font-weight="400">3 A minimum, 6 A for 240 LEDs</text>
 <text x="160" y="235" fill="#1f2937" font-size="15" text-anchor="end" font-weight="400">L</text>
 <text x="286" y="235" fill="#1f2937" font-size="15" text-anchor="start" font-weight="400">L</text>
 <circle cx="176" cy="230" r="5" fill="#334155"/>
@@ -85,7 +85,7 @@
 <circle cx="36" cy="560" r="3" fill="#64748b"/>
 <text x="48" y="565" fill="#1f2937" font-size="14" text-anchor="start" font-weight="400">Data goes into DIN: follow the arrows on the strip</text>
 <circle cx="36" cy="587" r="3" fill="#64748b"/>
-<text x="48" y="592" fill="#1f2937" font-size="14" text-anchor="start" font-weight="400">Over about 150 LEDs: +5V and GND at the far end too</text>
+<text x="48" y="592" fill="#1f2937" font-size="14" text-anchor="start" font-weight="400">Far end dim or reddish? Bring +5V and GND there too</text>
 <circle cx="36" cy="614" r="3" fill="#64748b"/>
 <text x="48" y="619" fill="#1f2937" font-size="14" text-anchor="start" font-weight="400">PE to the metal case, if the supply has it</text>
 </svg>

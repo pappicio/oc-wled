@@ -21,14 +21,33 @@ The plugin does not drive the LEDs directly: it sends the colours over WiFi to a
 - **WLED installed on it**: the easiest way is the web installer at [install.wled.me](https://install.wled.me)
   (Chrome or Edge, board connected over USB). WLED **0.14 or newer** is recommended: the **WLED** tab of the plugin
   uses its JSON configuration API.
-- **An addressable LED strip** supported by WLED (WS2812B, SK6812, WS2815, ...).
-- **A separate power supply for the strip: 5 V, at least 3 A**, more for long strips. See [Wiring and power](#wiring-and-power).
+- **An addressable LED strip** supported by WLED (WS2812B, SK6812, WS2815, ...). Recommended: a **2.7 mm wide** 5 V
+  strip, which sticks straight inside the edge of the printer. See [Mounting the strip](#mounting-the-strip).
+- **A separate power supply for the strip: 5 V, at least 3 A**; 5 to 6 A for about 240 LEDs. See [Wiring and power](#wiring-and-power).
 - **WLED connected to the same network as the printer** (first WiFi setup from the WLED access point
   `WLED-AP`, or during the web install).
 - The Creator 5 running OpenCreator, in SoC or tunneled mode.
 
 Once WLED is on the network, everything else (IP, name, LED count, data pin, power-on light) can be set from the
 **WLED** tab of the plugin, see *WLED setup* below.
+
+## Mounting the strip
+
+<img src="docs/strip-mounted.jpg" alt="LED strip inside the top edge of the Creator 5, on three sides" width="700">
+
+Look for a **2.7 mm wide addressable strip, 5 V, WS2812B, 160 LEDs per metre** in the online shops. It is so narrow that
+it sticks **directly inside the top edge of the printer body: no brackets, no printed parts**.
+
+- It goes round **three sides in a "C"**, in one piece: the two sides along X and the one along Y. The fourth, where the
+  tools are docked, stays free. About 1.5 m, 240 LEDs.
+- Start from the end nearest to the ESP and follow the arrows on the strip.
+- Clean the edge with isopropyl alcohol and let it dry before sticking. Do not fold the strip sharply at the corners:
+  make a small curve.
+- Before removing the backing, move the head and the tools by hand, with the printer off, to all the corners: nothing must
+  touch the strip or its wires.
+- Then set the LEDs of each side (X1, Y, X2) in the settings page, see *Virtual carriage segments*.
+
+In the photo the red light is the carriage effect: on each side it follows the position of the head.
 
 ## Wiring and power
 
@@ -39,19 +58,22 @@ Once WLED is on the network, everything else (IP, name, LED count, data pin, pow
 
 ### How many amperes
 
-An RGB LED takes up to about 60 mA at full white. **3 A is the minimum**, right for short strips; a long one needs more:
+It depends on the kind of strip. The narrow **2.7 mm** ones (160 LEDs per metre) take about 12 W per metre with
+everything white at 100 %, that is about 15 mA for each LED:
 
-| LEDs | All white at 100 % | 5 V supply |
+| LEDs, 2.7 mm strip | All white at 100 % | 5 V supply |
 |---|---|---|
-| up to 50 | 3 A | 3 A (minimum) |
-| 60 | 3.6 A | 5 A |
-| 100 | 6 A | 8 A |
-| 150 | 9 A | 12 A |
-| 234 (a whole "C" around the printer) | 14 A | 18 A |
+| up to 160 | 2.4 A | 3 A (minimum) |
+| **about 240 (a "C" around the printer)** | 3.6 A | **5 to 6 A** |
+| 320 | 4.8 A | 8 A |
 
-Effects usually take much less, because few LEDs are full white together. But **oc-wled switches off the automatic
-current limiter of WLED**: nothing protects a supply that is too small. With a smaller one keep brightness low and avoid
-white backgrounds; if the strip flickers, turns reddish or WLED restarts, the supply is not enough.
+The author runs about 240 LEDs with a **6 A** supply, without problems.
+
+**Classic wide strips** (10 mm, 5050 LEDs) take up to 60 mA for each LED, four times as much: 100 LEDs all white are 6 A.
+Look at the W/m written by the seller, and divide by 5 to get the amperes for each metre.
+
+oc-wled switches off the automatic current limiter of WLED, so choose a supply with some margin. If the strip flickers,
+turns reddish or WLED restarts, the supply is not enough: use a bigger one or lower the brightness.
 
 12 V strips (WS2815...): 12 V supply for the strip, and a 12 V to 5 V converter for the ESP. Never 12 V on the ESP.
 
@@ -77,7 +99,8 @@ white backgrounds; if the strip flickers, turns reddish or WLED restarts, the su
 - **Capacitor**: 1000 uF, 10 V or more, between +5V and GND at the start of the strip. The stripe on it goes to GND.
 - **Fuse** on +5V: above the current you use, but not above what the supply and the wires can carry.
 - **Wires**: thick and short for +5V and GND (for example 0.75 mm2 up to 5 A, 1.5 mm2 up to 15 A); keep the data wire
-  short. Copper tracks of the strip are thin: over about 150 LEDs bring +5V and GND to the far end too.
+  short. If the far end is dimmer or reddish,
+  bring +5V and GND there too.
 - **Level shifter** (3.3 V to 5 V, for example 74AHCT125): usually not needed with a short data wire. Add it if the strip
   stays dark or flickers in the tests.
 
