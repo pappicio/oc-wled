@@ -6,6 +6,12 @@
 #include <dirent.h>
 #include <errno.h>
 #include <malloc.h>
+#ifndef __GLIBC__      /* musl gives the memory back by itself and has none of these */
+#define malloc_trim(n) ((void)0)
+#define M_ARENA_MAX 0
+#define M_TRIM_THRESHOLD 0
+#define mallopt(a, b) ((void)0)
+#endif
 #include <math.h>
 #include <netinet/in.h>
 #include <poll.h>
@@ -24,7 +30,7 @@
 #include "json.h"
 #include "util.h"
 
-#define VERSION "0.5.6"
+#define VERSION "0.5.13"
 #define MAX_BODY (64 * 1024)
 #define INFO_EVERY 15.0
 #define FADE_S 0.5
@@ -2185,15 +2191,20 @@ static void *control_loop(void *arg)
                 int is_on = on && on->t == J_BOOL && on->b;
                 if (jget(ws, "bri")) jnum(jget(ws, "bri"), &bri);
                 json_free(ws);
-                if (is_on == power && (!power || (int)bri == master)) {
-                    WLD("WLED already %s%s: nothing sent", power ? "on" : "off", power ? " at the right brightness" : "");
+                if (power && is_on && (int)bri == master) {
+                    WLD("WLED already on at the right brightness: nothing sent");
                     applied_power = power;
-                    if (power) applied_master = master;
+                    applied_master = master;
                     continue;
                 }
             }
             if (power) snprintf(body, sizeof(body), "{\"on\": true, \"bri\": %d, \"lor\": 0, \"tt\": 0}", master);
-            else snprintf(body, sizeof(body), "{\"on\": false}");
+            else {
+                /* our frames have no expiry (255): without "live": false WLED keeps showing the last one, even if off.
+                   Always sent, also if it says it is off. The pause lets a frame being sent arrive first: it would light it again */
+                snprintf(body, sizeof(body), "{\"on\": false, \"live\": false, \"tt\": 0}");
+                sleep_s(0.1);
+            }
             if (link_post_state(&LINK, host, body, err, sizeof(err)) == 0) {
                 WLA("WLED %s%s", power ? "on" : "off", power ? "" : " (state with no light, or turned off by hand)");
                 applied_power = power;

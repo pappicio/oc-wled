@@ -394,6 +394,14 @@ even without WLED (the LED count then comes from the end of the farthest enabled
 Open `http://VM-IP:8790` (with VirtualBox NAT add a port forward 8790 → 8790 and open `http://127.0.0.1:8790`).
 Rebuild for the printer afterwards with `make clean` and the Ingenic `CROSS_COMPILE`.
 
+Without that toolchain, Zig builds the same kind of binary (`pip install ziglang==0.17.1`):
+
+```sh
+python3 -m ziglang cc -target mipsel-linux-musleabihf -mcpu=mips32r2+nan2008+fp64 -Os -std=gnu99 -static -s \
+  -Wl,--gc-sections -Wl,-z,stack-size=8388608 -ffunction-sections -fdata-sections -pthread \
+  -o scripts/oc-wled src/wled.c src/json.c src/util.c -lm
+```
+
 ## Credits and legal notice
 
 The effects in the **WLED** list (`"position": "wled"`) are inspired by the effects of the
