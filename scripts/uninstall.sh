@@ -10,5 +10,5 @@ ICON="M12,2A7,7 0 0,0 5,9C5,11.38 6.19,13.47 8,14.74V17A1,1 0 0,0 9,18H15A1,1 0 
 for d in /usr/data/opencreator/klipper/config; do
     [ -f "$d/printer.cfg" ] && "$PYTHON" -I "$PLUGIN_DIR/scripts/apply_macros.py" remove "$d" || true
 done
-echo "[OpenCreator WLED] Macros removed from the Creator (on the SBC, delete the oc-wled block in my-printer.cfg by hand)."
+sh "$PLUGIN_DIR/scripts/install_sbc.sh" remove || true
 echo "[OpenCreator WLED] Settings kept in /usr/data/opencreator/oc_wled_data (delete it to reset)."

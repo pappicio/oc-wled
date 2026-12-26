@@ -231,6 +231,25 @@ Available Mainsail macros (added to `my-printer.cfg`, also on the SBC in tunnele
 
 Manual power-off survives restarts and keeps the strip off until it is manually switched on again.
 
+## The printer's own light
+
+With a WLED strip the light of the printer is not needed, so the installer turns it **off at start**, on the
+Creator and on the SBC (tunneled). It writes this at the end of `my-printer.cfg`, which wins over `printer.base.cfg`:
+
+    [led chamber_led]
+    white_pin: PB5
+    hardware_pwm: False
+    initial_WHITE: 0.0
+
+- You want it on or dim? Change `initial_WHITE` (0.0 to 1.0) there: updates keep your value.
+- For one time only: `SET_LED LED=chamber_led WHITE=1`. The light can still be turned on from the screen.
+- `my-printer.cfg` is created if missing, and `[include my-printer.cfg]` is added to `printer.cfg` after the other
+  includes and before the `#*#` block. Before every change a `.bak.oc-wled-<date>` copy is made.
+- The SBC is changed through its Moonraker, also in SoC mode: no password. Only if that Moonraker does not trust
+  the Creator, the installer asks for SSH.
+- Klipper is restarted only if something changed and no print is running.
+- Removing the plugin takes everything away, on both.
+
 ## Installation
 
     oc-plugin install <repo-url>

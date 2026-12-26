@@ -1,17 +1,29 @@
 #!/usr/bin/env python3
-"""Add / remove the OC WLED macros in my-printer.cfg (SoC or SBC). Stdlib only.
+"""OC WLED in the Klipper config, on the Creator (SoC) and on the SBC (tunneled). Stdlib only.
 
-usage: apply_macros.py install CONFIG_DIR API_URL | remove CONFIG_DIR
+In my-printer.cfg: the WLED macros, and the printer's own light (chamber_led) off at start.
+In printer.cfg: [include my-printer.cfg], after the other includes and before the #*# block.
+
+usage: apply_macros.py install CONFIG_DIR API_URL      files on this machine
+       apply_macros.py remove  CONFIG_DIR
+       apply_macros.py install-remote HOST API_URL     files of another machine, through its Moonraker
+       apply_macros.py remove-remote  HOST
+Exit code 3: that Moonraker does not let us in.
 """
 import json
 import os
 import re
 import sys
+import time
+import urllib.error
+import urllib.parse
 import urllib.request
 
-BEGIN, END = "# BEGIN oc-wled", "# END oc-wled"
 BLOCK_RE = re.compile(r"\n?# BEGIN oc-wled\n.*?^# END oc-wled\n?", re.S | re.M)
-INC_RE = re.compile(r"^\s*\[include\s+my-printer\.cfg\]\s*(?:[#;].*)?$")
+LED_BLOCK_RE = re.compile(r"\n?# BEGIN oc-wled-light\n.*?^# END oc-wled-light\n?", re.S | re.M)
+INC_RE = re.compile(r"^\s*\[include\s+(?:\./)?my-printer\.cfg\]\s*(?:[#;].*)?$")
+BASE_INC_RE = re.compile(r"^\s*\[include\s+(?:\./)?printer\.base\.cfg\]")
+LED_RE = re.compile(r"^\[led\s+chamber_led\][^\n]*\n((?:(?!\[)[^\n]*\n?)*)", re.M)
 
 TEMPLATE = """[gcode_shell_command oc_wled_power]
 command: sh -c 'curl -fsS --max-time 5 -X POST -d "{\\"on\\": \\"$0\\"}" @URL@/api/power >/dev/null'
@@ -46,84 +58,194 @@ gcode:
 """
 
 
-def read(path):
+class Denied(Exception):
+    """Moonraker answers, but does not trust this address."""
+
+
+# ---------------------------------------------------------------- where the files are
+class Local:
+    def __init__(self, cfg_dir):
+        self.dir, self.moonraker = cfg_dir, "http://127.0.0.1:7125"
+
+    def read(self, name):
+        """The text, or None if the file does not exist. Any other problem is an error: never taken for empty."""
+        try:
+            with open(os.path.join(self.dir, name), encoding="utf-8") as f:
+                return f.read()
+        except FileNotFoundError:
+            return None
+
+    def write(self, name, text):
+        path = os.path.join(self.dir, name)
+        try:
+            st = os.stat(path)
+        except FileNotFoundError:
+            st = os.stat(os.path.join(self.dir, "printer.cfg"))
+        tmp = path + ".oc-wled.tmp"
+        with open(tmp, "w", encoding="utf-8") as f:
+            f.write(text)
+            f.flush()
+            os.fsync(f.fileno())
+        os.chmod(tmp, st.st_mode & 0o777)
+        if os.geteuid() == 0:
+            os.chown(tmp, st.st_uid, st.st_gid)
+        os.replace(tmp, os.path.realpath(path))
+
+
+class Remote:
+    def __init__(self, host):
+        self.moonraker = "http://%s:7125" % ("[%s]" % host if ":" in host else host)
+
+    def _call(self, request):
+        try:
+            with urllib.request.urlopen(request, timeout=10) as r:
+                return r.read()
+        except urllib.error.HTTPError as e:
+            if e.code in (401, 403):
+                raise Denied()
+            raise
+
+    def read(self, name):
+        try:
+            return self._call(self.moonraker + "/server/files/config/" + urllib.parse.quote(name)).decode("utf-8").replace("\r\n", "\n")
+        except urllib.error.HTTPError as e:
+            if e.code == 404:
+                return None
+            raise
+
+    def write(self, name, text):
+        mark = "----oc-wled-%d" % time.time_ns()
+        body = ("--%s\r\nContent-Disposition: form-data; name=\"root\"\r\n\r\nconfig\r\n"
+                "--%s\r\nContent-Disposition: form-data; name=\"file\"; filename=\"%s\"\r\n"
+                "Content-Type: application/octet-stream\r\n\r\n%s\r\n--%s--\r\n" % (mark, mark, name, text, mark)).encode("utf-8")
+        self._call(urllib.request.Request(self.moonraker + "/server/files/upload", data=body, method="POST",
+                                          headers={"Content-Type": "multipart/form-data; boundary=" + mark}))
+        if self.read(name) != text:
+            raise RuntimeError("%s was not written correctly" % name)
+
+
+# ---------------------------------------------------------------- the texts
+def option(section, name, default):
+    m = re.search(r"^%s\s*[:=]\s*([^#;\n]*)" % name, section, re.M)
+    return m.group(1).strip() if m and m.group(1).strip() else default
+
+
+def light_block(base, mine):
+    """The printer's own [led chamber_led] written again with the light off, or None if it has none."""
+    led = LED_RE.search(base or "")
+    if not led:
+        return None
+    old = LED_BLOCK_RE.search(mine)
+    white = option(old.group(0), "initial_WHITE", "0.0") if old else "0.0"   # changed by the user: kept
+    return ("# BEGIN oc-wled-light\n"
+            "# The printer's own light, off because the WLED strip is used. For a dim light change\n"
+            "# initial_WHITE (0.0 to 1.0): updates keep your value.\n"
+            "[led chamber_led]\nwhite_pin: %s\nhardware_pwm: %s\ninitial_WHITE: %s\n"
+            "# END oc-wled-light\n" % (option(led.group(1), "white_pin", "PB5"),
+                                       option(led.group(1), "hardware_pwm", "False"), white))
+
+
+def with_include(text):
+    """printer.cfg with [include my-printer.cfg] after printer.base.cfg and before the #*# block."""
+    lines = text.splitlines(True)
+    end = next((i for i, l in enumerate(lines) if l.startswith("#*#")), len(lines))
+    base = max([i for i, l in enumerate(lines[:end]) if BASE_INC_RE.match(l)], default=-1)
+    if any(INC_RE.match(l.rstrip("\r\n")) for l in lines[base + 1:end]):
+        return text, None
+    kept = [l for l in lines if not INC_RE.match(l.rstrip("\r\n"))]
+    moved = len(kept) != len(lines)
+    end = next((i for i, l in enumerate(kept) if l.startswith("#*#")), len(kept))
+    head = "".join(kept[:end]).rstrip("\n")
+    return ("%s\n\n[include my-printer.cfg]\n\n%s" % (head, "".join(kept[end:]))).rstrip("\n") + "\n", \
+        "moved after printer.base.cfg" if moved else "added"
+
+
+# ---------------------------------------------------------------- the work
+def save(place, changes):
+    stamp = time.strftime("%Y%m%d-%H%M%S")
+    for name, old, new in changes:
+        if old:
+            place.write("%s.bak.oc-wled-%s" % (name, stamp), old)
+    for name, _, new in changes:      # my-printer.cfg first: an include without its file stops Klipper
+        place.write(name, new)
+
+
+def restart_klipper(place):
+    later = "Restart Klipper to load the changes."
     try:
-        with open(path, encoding="utf-8") as f:
-            return f.read()
-    except OSError:
-        return ""
-
-
-def write(path, text):
-    with open(path, "w", encoding="utf-8") as f:
-        f.write(text)
-
-
-def restart_klipper():
-    base = "http://127.0.0.1:7125"
-    try:
-        with urllib.request.urlopen(base + "/printer/objects/query?print_stats", timeout=4) as r:
+        with urllib.request.urlopen(place.moonraker + "/printer/objects/query?print_stats", timeout=5) as r:
             state = json.load(r)["result"]["status"]["print_stats"]["state"]
     except Exception:
-        print("Restart Klipper to load the WLED macros.")
+        print("Klipper is not running there now: the changes are loaded at its next start.")
         return
     if state in ("printing", "paused"):
-        print("Print in progress: restart Klipper after it ends to load the WLED macros.")
+        print("Print in progress, Klipper not restarted. After it ends: " + later)
         return
     try:
-        req = urllib.request.Request(base + "/printer/gcode/script?script=RESTART", method="POST")
-        urllib.request.urlopen(req, timeout=10).read()
+        urllib.request.urlopen(urllib.request.Request(place.moonraker + "/printer/gcode/script?script=RESTART",
+                                                      method="POST"), timeout=15).read()
         print("Klipper restarted.")
     except Exception:
-        print("Restart Klipper to load the WLED macros.")
+        print(later)
 
 
-def install(cfg_dir, url):
+def install(place, url):
     if not re.match(r"^https?://[A-Za-z0-9._:\[\]-]+$", url):
         raise SystemExit("invalid URL")
-    my = os.path.join(cfg_dir, "my-printer.cfg")
-    printer = os.path.join(cfg_dir, "printer.cfg")
-    if not os.path.isfile(printer):
-        raise SystemExit("printer.cfg not found in " + cfg_dir)
-    old_my = read(my)
-    text = BLOCK_RE.sub("\n", old_my).rstrip("\n")
-    block = "%s\n%s%s\n" % (BEGIN, TEMPLATE.replace("@URL@", url), END)
-    new_my = (text + "\n\n" if text else "") + block
-    changed = new_my != old_my
-    if changed:
-        write(my, new_my)
-    lines = read(printer).splitlines(True)
-    if not any(INC_RE.match(l.rstrip("\r\n")) for l in lines):
-        idx = next((i for i, l in enumerate(lines) if "SAVE_CONFIG" in l), None)
-        if idx is None:
-            if lines and lines[-1].strip():
-                lines.append("\n")
-            lines.append("[include my-printer.cfg]\n")
-        else:
-            lines.insert(idx, "[include my-printer.cfg]\n\n")
-        write(printer, "".join(lines))
-        changed = True
-        print("Added [include my-printer.cfg] to printer.cfg.")
-    if not changed:
-        print("WLED macros already up to date in my-printer.cfg: Klipper not restarted.")
+    printer = place.read("printer.cfg")
+    if not printer or not printer.strip():
+        raise SystemExit("printer.cfg not found or empty")
+    old = place.read("my-printer.cfg")
+    mine = old or ""
+    light = light_block(place.read("printer.base.cfg"), mine)
+    rest = LED_BLOCK_RE.sub("\n", BLOCK_RE.sub("\n", mine)).strip("\n")
+    blocks = ["# BEGIN oc-wled\n%s# END oc-wled\n" % TEMPLATE.replace("@URL@", url)] + ([light] if light else [])
+    new = "\n".join(([rest + "\n"] if rest else []) + blocks)      # last in the file: it wins
+    new_printer, include = with_include(printer)
+    changes = []
+    if new != mine:
+        changes.append(("my-printer.cfg", old, new))
+    if include:
+        changes.append(("printer.cfg", printer, new_printer))
+    if not light:
+        print("No [led chamber_led] in printer.base.cfg: the printer's own light is left as it is.")
+    if not changes:
+        print("my-printer.cfg already up to date: Klipper not restarted.")
         return
-    print("WLED macros installed in my-printer.cfg (%s)." % url)
-    restart_klipper()
+    save(place, changes)
+    print("my-printer.cfg %s: WLED macros%s." % ("created" if old is None else "updated",
+                                                 " and printer light off at start" if light else ""))
+    if include:
+        print("[include my-printer.cfg] %s in printer.cfg." % include)
+    restart_klipper(place)
 
 
-def remove(cfg_dir):
-    my = os.path.join(cfg_dir, "my-printer.cfg")
-    text = read(my)
-    if BEGIN in text:
-        write(my, BLOCK_RE.sub("\n", text).strip("\n") + "\n")
-        print("WLED macros removed from my-printer.cfg.")
+def remove(place):
+    old = place.read("my-printer.cfg")
+    if not old or "# BEGIN oc-wled" not in old:
+        return
+    rest = LED_BLOCK_RE.sub("\n", BLOCK_RE.sub("\n", old)).strip("\n")
+    # the file and its include stay: other plugins use them
+    save(place, [("my-printer.cfg", old, rest + "\n" if rest else "# my-printer.cfg: personal settings\n")])
+    print("WLED macros and light setting removed from my-printer.cfg.")
+    restart_klipper(place)
 
 
 if __name__ == "__main__":
     a = sys.argv[1:]
-    if len(a) == 3 and a[0] == "install":
-        install(a[1], a[2])
-    elif len(a) == 2 and a[0] == "remove":
-        remove(a[1])
-    else:
-        raise SystemExit(__doc__)
+    try:
+        if len(a) == 3 and a[0] == "install":
+            install(Local(a[1]), a[2])
+        elif len(a) == 2 and a[0] == "remove":
+            remove(Local(a[1]))
+        elif len(a) == 3 and a[0] == "install-remote":
+            install(Remote(a[1]), a[2])
+        elif len(a) == 2 and a[0] == "remove-remote":
+            remove(Remote(a[1]))
+        else:
+            raise SystemExit(__doc__)
+    except Denied:
+        print("Moonraker of the SBC does not trust this address.")
+        raise SystemExit(3)
+    except (OSError, ValueError, RuntimeError) as e:
+        raise SystemExit("ERROR: %s" % e)
