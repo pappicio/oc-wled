@@ -145,6 +145,18 @@ def light_block(base, mine):
                                        option(led.group(1), "hardware_pwm", "False"), white))
 
 
+def headers(text):
+    """The sections written in a file, comments excluded: {"led chamber_led", ...}"""
+    return {" ".join(h.split()) for h in re.findall(r"^\[([^\]\n]+)\]", text or "", re.M)}
+
+
+def macros_block(url, present):
+    """The WLED sections, without those the user already has: these are never touched."""
+    parts = re.split(r"\n(?=\[)", TEMPLATE.replace("@URL@", url).rstrip("\n"))
+    parts = [x.rstrip("\n") + "\n" for x in parts if not headers(x) & present]
+    return "# BEGIN oc-wled\n%s# END oc-wled\n" % "\n".join(parts) if parts else None
+
+
 def with_include(text):
     """printer.cfg with [include my-printer.cfg] after printer.base.cfg and before the #*# block."""
     lines = text.splitlines(True)
@@ -197,17 +209,23 @@ def install(place, url):
         raise SystemExit("printer.cfg not found or empty")
     old = place.read("my-printer.cfg")
     mine = old or ""
-    light = light_block(place.read("printer.base.cfg"), mine)
     rest = LED_BLOCK_RE.sub("\n", BLOCK_RE.sub("\n", mine)).strip("\n")
-    blocks = ["# BEGIN oc-wled\n%s# END oc-wled\n" % TEMPLATE.replace("@URL@", url)] + ([light] if light else [])
+    present = headers(rest) | headers(printer)                    # written by the user: left alone
+    own_light = "led chamber_led" in present
+    light = None if own_light else light_block(place.read("printer.base.cfg"), mine)
+    blocks = [b for b in (macros_block(url, present), light) if b]
     new = "\n".join(([rest + "\n"] if rest else []) + blocks)      # last in the file: it wins
+    if not blocks and rest == mine.strip("\n"):
+        new = mine
     new_printer, include = with_include(printer)
     changes = []
     if new != mine:
         changes.append(("my-printer.cfg", old, new))
     if include:
         changes.append(("printer.cfg", printer, new_printer))
-    if not light:
+    if own_light:
+        print("[led chamber_led] is already in your config: left as it is.")
+    elif not light:
         print("No [led chamber_led] in printer.base.cfg: the printer's own light is left as it is.")
     if not changes:
         print("my-printer.cfg already up to date: Klipper not restarted.")

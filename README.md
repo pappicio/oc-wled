@@ -325,6 +325,8 @@ Creator and on the SBC (tunneled). It writes this at the end of `my-printer.cfg`
     hardware_pwm: False
     initial_WHITE: 0.0
 
+- **If `[led chamber_led]` is already in your `my-printer.cfg` or `printer.cfg`, it is not touched and nothing is added.** The
+  same for the `WLED_...` macros.
 - You want it on or dim? Change `initial_WHITE` (0.0 to 1.0) there: updates keep your value.
 - For one time only: `SET_LED LED=chamber_led WHITE=1`. The light can still be turned on from the screen.
 - `my-printer.cfg` is created if missing, and `[include my-printer.cfg]` is added to `printer.cfg` after the other
