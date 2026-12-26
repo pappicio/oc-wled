@@ -4,6 +4,9 @@
 
 <img src="docs/web-page.png" alt="Settings page with the live preview of the strip" width="700">
 
+> **Disclaimer:** use this plugin at your own risk. The author takes no responsibility for any damage to the printer,
+> to prints, to property or to people caused by using it.
+
 > **Native build (0.5.0)**: the resident daemon is C (`src/`), about 2 MB of RAM instead of a Python process.
 > Build it on the PC with the Ingenic toolchain, the binary lands in `scripts/oc-wled`:
 > `make clean && make CROSS_COMPILE=/path/to/mips-xburst2-linux-gnu-`
