@@ -57,6 +57,9 @@ gcode:
     RUN_SHELL_COMMAND CMD=oc_wled_brightness PARAMS="{[1, [100, b]|min]|max}"
 """
 
+# no "${" (Kalico expands it) and no " ;" (a comment in Klipper files)
+CREATOR_IP = "H=$(cat ~/printer_data/bridge/data/creator_ip 2>/dev/null | tr -dc 0-9.); [ -n \"$H\" ] || H=%s;"
+
 
 class Denied(Exception):
     """Moonraker answers, but does not trust this address."""
@@ -152,7 +155,11 @@ def headers(text):
 
 def macros_block(url, present):
     """The WLED sections, without those the user already has: these are never touched."""
-    parts = re.split(r"\n(?=\[)", TEMPLATE.replace("@URL@", url).rstrip("\n"))
+    template, host = TEMPLATE, re.match(r"^https?://([A-Za-z0-9-]+\.local)(?=[:/]|$)", url)
+    if host:      # on the SBC: connect to the IP that the Mode Monitor keeps up to date, by name only without it
+        template = template.replace("sh -c 'curl", "sh -c '%s curl" % (CREATOR_IP % host.group(1)))
+        url = url.replace(host.group(1), "$H", 1)
+    parts = re.split(r"\n(?=\[)", template.replace("@URL@", url).rstrip("\n"))
     parts = [x.rstrip("\n") + "\n" for x in parts if not headers(x) & present]
     return "# BEGIN oc-wled\n%s# END oc-wled\n" % "\n".join(parts) if parts else None
 
