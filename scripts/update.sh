@@ -11,6 +11,10 @@ echo "[OpenCreator WLED] Checking Python..."
 "$PYTHON" -c "import sys; assert sys.version_info >= (3, 8)" ||
     { echo "[OpenCreator WLED] ERROR: Python 3.8+ required."; exit 1; }
 
+OC_PEER_OUT="$(mktemp 2>/dev/null || echo "/tmp/oc-peer.$$")"; export OC_PEER_OUT    # its answers, for the SBC step below
+# Other side (SoC / SBC), mDNS, API Server and Mode Monitor: asks, and installs only what is missing. Never fatal.
+sh "$PLUGIN_DIR/scripts/oc-peer.sh" soc --update || true
+
 mkdir -p "$DATA_DIR"
 # The daemon is native: scripts/oc-wled (build with 'make', see README).
 BIN="$PLUGIN_DIR/scripts/oc-wled"
@@ -38,6 +42,7 @@ fi
 
 # External Klipper host (tunneled mode): the same through its Moonraker, only if it answers.
 sh "$PLUGIN_DIR/scripts/install_sbc.sh" || true
+rm -f "$OC_PEER_OUT"
 
 echo "[OpenCreator WLED] Settings: http://opencreatorsoc.local:8790/"
 echo "[OpenCreator WLED] In WLED enable Config > Sync Interfaces > Receive UDP realtime."
