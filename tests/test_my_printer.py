@@ -167,6 +167,19 @@ try:
     check("SBC not trusted: stops", False)
 except am.Denied:
     check("SBC not trusted: stops, nothing written", sorted(os.listdir(d)) == ["printer.base.cfg", "printer.cfg"])
+USER = "[user_a]\nx: 1\n\n[led mine]\npin: a\n"
+for lost in ("# BEGIN oc-wled\n", "# BEGIN oc-wled-light\n"):
+    d = folder(my=USER)
+    am.install(am.Local(d), URL)
+    good = text(d)
+    with open(os.path.join(d, "my-printer.cfg"), "w") as f:
+        f.write(good.replace(lost, ""))
+    am.install(am.Local(d), URL)
+    check("lost %s put back, rest untouched" % lost.strip(), text(d) == good)
+    with open(os.path.join(d, "my-printer.cfg"), "w") as f:
+        f.write(good.replace(lost, ""))
+    am.remove(am.Local(d))
+    check("lost %s: remove leaves only the user's" % lost.strip(), text(d).strip() == USER.strip())
 r = subprocess.run([sys.executable, "-I", os.path.join(HERE, "..", "scripts", "apply_macros.py"), "install", folder(printer="")], capture_output=True)
 check("bad usage refused", r.returncode != 0)
 print("FAILED: %d" % check.bad if check.bad else "all ok")

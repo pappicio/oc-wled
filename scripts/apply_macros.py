@@ -60,6 +60,9 @@ gcode:
 # no "${" (Kalico expands it) and no " ;" (a comment in Klipper files)
 CREATOR_IP = "H=$(cat ~/printer_data/bridge/data/creator_ip 2>/dev/null | tr -dc 0-9.); [ -n \"$H\" ] || H=%s;"
 
+LIGHT_NOTE = ("# The printer's own light, off because the WLED strip is used. For a dim light change\n"
+              "# initial_WHITE (0.0 to 1.0): updates keep your value.\n")
+
 
 class Denied(Exception):
     """Moonraker answers, but does not trust this address."""
@@ -141,16 +144,33 @@ def light_block(base, mine):
     old = LED_BLOCK_RE.search(mine)
     white = option(old.group(0), "initial_WHITE", "0.0") if old else "0.0"   # changed by the user: kept
     return ("# BEGIN oc-wled-light\n"
-            "# The printer's own light, off because the WLED strip is used. For a dim light change\n"
-            "# initial_WHITE (0.0 to 1.0): updates keep your value.\n"
+            "%s"
             "[led chamber_led]\nwhite_pin: %s\nhardware_pwm: %s\ninitial_WHITE: %s\n"
-            "# END oc-wled-light\n" % (option(led.group(1), "white_pin", "PB5"),
+            "# END oc-wled-light\n" % (LIGHT_NOTE,
+                                       option(led.group(1), "white_pin", "PB5"),
                                        option(led.group(1), "hardware_pwm", "False"), white))
 
 
 def headers(text):
     """The sections written in a file, comments excluded: {"led chamber_led", ...}"""
     return {" ".join(h.split()) for h in re.findall(r"^\[([^\]\n]+)\]", text or "", re.M)}
+
+
+def repair(text):
+    """Put back a "# BEGIN" line that something else deleted: without it our block looks like the user's own."""
+    for tag, names in (("oc-wled", headers(TEMPLATE)), ("oc-wled-light", {"led chamber_led"})):
+        begin, end = "# BEGIN %s\n" % tag, re.search(r"^# END %s$" % tag, text, re.M)
+        if not end or begin in text:
+            continue
+        start = end.start()
+        for h in reversed(list(re.finditer(r"^\[([^\]\n]+)\]", text[:start], re.M))):
+            if " ".join(h.group(1).split()) not in names:
+                break
+            start = h.start()
+        if tag == "oc-wled-light" and text[:start].endswith(LIGHT_NOTE):
+            start -= len(LIGHT_NOTE)
+        text = text[:start] + begin + text[start:]
+    return text
 
 
 def macros_block(url, present):
@@ -215,7 +235,7 @@ def install(place, url):
     if not printer or not printer.strip():
         raise SystemExit("printer.cfg not found or empty")
     old = place.read("my-printer.cfg")
-    mine = old or ""
+    mine = repair(old or "")
     rest = LED_BLOCK_RE.sub("\n", BLOCK_RE.sub("\n", mine)).strip("\n")
     present = headers(rest) | headers(printer)                    # written by the user: left alone
     own_light = "led chamber_led" in present
@@ -226,7 +246,7 @@ def install(place, url):
         new = mine
     new_printer, include = with_include(printer)
     changes = []
-    if new != mine:
+    if new != (old or ""):
         changes.append(("my-printer.cfg", old, new))
     if include:
         changes.append(("printer.cfg", printer, new_printer))
@@ -247,9 +267,10 @@ def install(place, url):
 
 def remove(place):
     old = place.read("my-printer.cfg")
-    if not old or "# BEGIN oc-wled" not in old:
+    mine = repair(old or "")
+    if "# BEGIN oc-wled" not in mine:
         return
-    rest = LED_BLOCK_RE.sub("\n", BLOCK_RE.sub("\n", old)).strip("\n")
+    rest = LED_BLOCK_RE.sub("\n", BLOCK_RE.sub("\n", mine)).strip("\n")
     # the file and its include stay: other plugins use them
     save(place, [("my-printer.cfg", old, rest + "\n" if rest else "# my-printer.cfg: personal settings\n")])
     print("WLED macros and light setting removed from my-printer.cfg.")
