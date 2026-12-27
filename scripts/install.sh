@@ -11,22 +11,20 @@ echo "[OpenCreator WLED] Checking Python..."
 "$PYTHON" -c "import sys; assert sys.version_info >= (3, 8)" ||
     { echo "[OpenCreator WLED] ERROR: Python 3.8+ required."; exit 1; }
 
+# There is one for the SBC too, and only one of the two is installed
+OC_PLUGIN_DIR="$PLUGIN_DIR" sh "$PLUGIN_DIR/scripts/oc-side.sh" only oc-tunneled-wled "OC WLED" 8790
+
 OC_PEER_OUT="$(mktemp 2>/dev/null || echo "/tmp/oc-peer.$$")"; export OC_PEER_OUT    # its answers, for the SBC step below
 # Other side (SoC / SBC), mDNS, API Server and Mode Monitor: asks, and installs only what is missing. Never fatal.
-sh "$PLUGIN_DIR/scripts/oc-peer.sh" soc || true
+OC_PEER_KEEP=1 sh "$PLUGIN_DIR/scripts/oc-peer.sh" soc || true
+
+# Here, or on the SBC? With 256 MB of memory only there
+sh "$PLUGIN_DIR/scripts/oc-side.sh" choose oc-tunneled-wled "OC WLED" 8790 || { rm -f "$OC_PEER_OUT"; exit 1; }
 
 mkdir -p "$DATA_DIR"
 # The daemon is native: scripts/oc-wled (build with 'make', see README).
 BIN="$PLUGIN_DIR/scripts/oc-wled"
 [ -f "$BIN" ] || { echo "[OpenCreator WLED] ERROR: native binary missing: $BIN (run 'make' first)."; exit 1; }
-chmod 755 "$PLUGIN_DIR/scripts/start.sh" 2>/dev/null || true
-
-# The web page and the Mainsail menu are read by the web server, not as root.
-chmod 755 "$PLUGIN_DIR" "$PLUGIN_DIR/web" 2>/dev/null || true
-chmod 644 "$PLUGIN_DIR"/web/* 2>/dev/null || true
-# Built-in effects (read by the daemon); user effects live in the data directory.
-chmod 755 "$PLUGIN_DIR/effects" "$PLUGIN_DIR/effects/builtin" 2>/dev/null || true
-chmod 644 "$PLUGIN_DIR"/effects/builtin/* 2>/dev/null || true
 
 "$PYTHON" -I "$PLUGIN_DIR/scripts/oc_navi.py" add "OC WLED" 8790 "/" "$ICON" 92 ||
     echo "[OpenCreator WLED] WARNING: Mainsail menu not changed."

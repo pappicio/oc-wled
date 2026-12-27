@@ -14,6 +14,19 @@
 
 Controls a WiFi WLED LED strip (any LED count, automatically detected) using live printer data from Moonraker.
 
+## Printer or SBC?
+
+There is a version for the SBC too, [oc-tunneled-wled](https://github.com/pappicio/oc-tunneled-wled), in Python: nothing runs on the
+printer. **Only one of the two is installed**, and this installer asks:
+
+| Printer | With an SBC | Without |
+|---|---|---|
+| **512 MB** | asks: here or on the SBC | installs here |
+| **256 MB** | goes on the SBC, after a yes | stops: not enough memory |
+
+If you choose the SBC, it is installed there from here: without a password after `oc-plugin link`, else over SSH. If the SBC already has
+it, this installer says so and stops. Updates never ask and never stop.
+
 ## Requirements
 
 The plugin does not drive the LEDs directly: it sends the colours over WiFi to a **WLED controller**.
