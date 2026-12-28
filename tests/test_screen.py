@@ -163,11 +163,23 @@ def ticked():
         return json.load(f)
 
 
+pages, command = os.path.join(root, "pages"), os.path.join(root, "bridge", "cmd", "oc-happyscreen")
+os.makedirs(os.path.dirname(command))
+with open(command, "w") as f:
+    f.write('#!/bin/sh\necho "$*" >> %s\necho "page $2"\n' % pages)
+os.chmod(command, 0o755)
+
+
+def asked():
+    with open(pages) as f:
+        return f.read().split("\n")[:-1]
+
+
 tick(7, ["s:paused", "b:fire", "u:gone", "s:bad", 5])
 with open(os.path.join(data, "config.json"), "w") as f:
     json.dump({"moonraker_url": "http://127.0.0.1:%d" % moon, "wled": {"host": "127.0.0.2"}, "log_level": "debug"}, f)
-command = [os.path.abspath(sys.argv[1]), "--data-dir", data, "--port", "18790"]
-service = subprocess.Popen(command, env=dict(os.environ, OC_ROOT=root, OC_PLUGIN_ROOT=ROOT), stdout=subprocess.PIPE,
+run = [os.path.abspath(sys.argv[1]), "--data-dir", data, "--port", "18790"]
+service = subprocess.Popen(run, env=dict(os.environ, OC_ROOT=root, OC_PLUGIN_ROOT=ROOT), stdout=subprocess.PIPE,
                            stderr=subprocess.STDOUT, universal_newlines=True)
 
 
@@ -212,23 +224,34 @@ try:
     check("touchscreen: off and on", touch("power", on=False)["result"]["on"] is False and wait(lambda: not strip["on"])
           and touch("power", on=True)["result"]["on"] is True and wait(lambda: strip["on"]))
     check("touchscreen: brightness", touch("brightness", value=80)["result"]["brightness"] == 80 and wait(lambda: strip["bri"] == 204))
-    check("ticks: those of the board", call("/api/screen")[1] == {"rev": 7, "items": ["s:paused", "b:fire", "u:gone"]}, call("/api/screen"))
+    check("ticks: those of the board", call("/api/screen")[1] == {
+        "rev": 7, "on": True, "items": ["s:paused", "b:fire", "u:gone"], "note": "page install"}, call("/api/screen"))
+    check("page: put there once", asked() == ["--own install oc-wled"], asked())
     check("ticks: buttons, without the effect that is not here", touch("buttons")["result"]["items"] == [
         {"id": "s:paused", "text": "Paused"}, {"id": "b:fire", "text": "Fuoco"}])
     tick(9, ["b:fire"])
     check("ticks: the other plugin changes them, seen at once", touch("state")["result"]["buttons"] == "9.0"
-          and call("/api/screen")[1] == {"rev": 9, "items": ["b:fire"]})
+          and call("/api/screen")[1]["items"] == ["b:fire"])
     tick(3, ["s:idle"])
-    check("ticks: an older board is written again", call("/api/screen")[1]["rev"] == 9 and ticked() == {"rev": 9, "items": ["b:fire"]}, ticked())
+    check("ticks: an older board is written again", call("/api/screen")[1]["rev"] == 9 and ticked() == {"rev": 9, "on": True, "items": ["b:fire"]}, ticked())
     os.unlink(board)
     check("ticks: and one that is gone", call("/api/screen")[1]["rev"] == 9 and ticked()["rev"] == 9)
     with open(board, "w") as f:
         f.write("{broken")
     check("ticks: and a broken one", call("/api/screen")[1]["rev"] == 9 and ticked()["rev"] == 9)
     check("ticks: a change goes to the board", call("/api/screen", {"items": ["b:fire", "s:complete"]})[1]["rev"] == 10
-          and ticked() == {"rev": 10, "items": ["b:fire", "s:complete"]}, ticked())
+          and ticked() == {"rev": 10, "on": True, "items": ["b:fire", "s:complete"]}, ticked())
     check("ticks: wrong ones", [call("/api/screen", x)[0] for x in ({}, {"items": "x"}, {"items": ["s:no"]}, {"items": ["b:../x"]},
           {"items": ["b:fire", "b:fire"]}, {"items": [None]}, {"items": ["u:%d" % k for k in range(41)]})] == [400] * 7)
+    got = call("/api/screen", {"on": False})[1]
+    check("page: switched off, the ticks stay", got["on"] is False and got["items"] == ["b:fire", "s:complete"] and ticked()["on"] is False
+          and wait(lambda: asked()[1:] == ["--own remove oc-wled"]) and wait(lambda: call("/api/screen")[1]["note"] == "page remove"), asked())
+    with open(board + ".tmp", "w") as f:
+        json.dump({"rev": 20, "on": True, "items": ["b:fire", "s:complete"]}, f)
+    os.replace(board + ".tmp", board)
+    touch("state")
+    check("page: switched on by the other plugin", wait(lambda: asked()[2:] == ["--own install oc-wled"]), asked())
+    check("page: wrong values", [call("/api/screen", {"on": x})[0] for x in ("x", 1, None)] == [400] * 3)
     label = touch("state")["result"]["buttons"]
     code, made = call("/api/effects/save", {"effect": {"name": "Mine", "layers": [{"type": "solid", "color": "#0000ff"}]}})
     check("ticks: an effect of the user", code == 200 and touch("state")["result"]["buttons"] != label

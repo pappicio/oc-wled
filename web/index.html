@@ -150,6 +150,9 @@ body.fx-tab .zoom-control { display: none; }
 .fx-group { padding: 8px 14px 2px; font-size: 11.5px; text-transform: uppercase; letter-spacing: .08em; color: var(--muted); }
 .fx-item { display: block; width: 100%; text-align: left; border: 0; border-radius: 0; background: none; padding: 7px 14px; }
 .fx-item.sel { background: var(--panel2); box-shadow: inset 3px 0 var(--accent); }
+#hsbar { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 14px; margin: 12px 0; }
+#hsbar[hidden] { display: none; } #hsbar label { display: inline-flex; align-items: center; gap: 8px; font-weight: 600; cursor: pointer; } #hsbar small { color: var(--muted); }
+.hs:has(input:disabled) { opacity: .45; cursor: default; }
 .fx-line { display: flex; align-items: center; } .fx-line .fx-item { flex: 1; min-width: 0; }
 .hs { display: inline-flex; align-items: center; gap: 5px; color: var(--muted); font-size: 11.5px; cursor: pointer; white-space: nowrap; }
 .fx-line .hs { padding: 7px 14px 7px 6px; } .tests .pair { display: inline-flex; align-items: center; gap: 8px; }
@@ -204,6 +207,7 @@ button.danger:hover { border-color: var(--bad); color: var(--bad); }
     </div>
   </div>
   <nav class="tabs"><button id="tab-settings" class="active"></button><button id="tab-fx"></button><button id="tab-wled">WLED</button></nav>
+  <div id="hsbar" hidden></div>
   <main id="cards"></main>
   <section id="fxed" hidden></section>
   <section id="wltab" hidden></section>
@@ -661,6 +665,7 @@ function render() {
   $("#tab-settings").textContent = ft("tab_settings");
   $("#tab-fx").textContent = ft("tab_fx");
   if (!$("#fxed").hidden) renderFx();
+  if (screenItems) screenBar();
 }
 
 // ============================================================ Custom effects (tab "Effects")
@@ -1158,15 +1163,29 @@ async function save() {
   } catch (e) { m.className = "msg bad"; m.textContent = tr("save_fail") + ": " + e.message; return false; }
 }
 // Ticks for the touchscreen (HappyScreen): saved at once, not with the Save button. screenItems null: this version has no such page
-let screenItems = null;
-async function loadScreen() { try { screenItems = (await api("/api/screen")).items; } catch (_) { screenItems = null; } }
+let screenItems = null, screenOn = false, screenNote = "";
+function gotScreen(r) { screenItems = r.items; screenOn = r.on !== false; screenNote = r.note || ""; screenBar(); }
+async function loadScreen() { try { gotScreen(await api("/api/screen")); } catch (_) { screenItems = null; } }
+function screenBar() {
+  const it = lang === "it", bar = $("#hsbar");
+  bar.hidden = !screenItems;
+  bar.textContent = "";
+  const box = el("input", {type: "checkbox", id: "hs-on", checked: screenOn ? "" : null, onchange: async () => {
+    try { gotScreen(await api("/api/screen", {on: box.checked})); } catch (e) { alert("HappyScreen: " + e.message); screenBar(); }
+    setTimeout(loadScreen, 3000);      // what the printer said about it
+  }});
+  bar.append(el("label", {}, box, it ? "Aggiungi a HappyScreen" : "Add to HappyScreen"),
+    el("small", {}, screenOn ? (screenNote || (it ? "La pagina WLED è sullo schermo della stampante: scegli i pulsanti con le spunte HappyScreen." : "The WLED page is on the printer's touchscreen: choose its buttons with the HappyScreen ticks."))
+      : (it ? "Nessuna pagina WLED sullo schermo della stampante. Le spunte restano." : "No WLED page on the printer's touchscreen. The ticks stay.")));
+  document.querySelectorAll("[data-hs]").forEach(b => { b.disabled = !screenOn; });
+}
 function screenTick(id, short) {
   if (!screenItems) return null;
-  const box = el("input", {type: "checkbox", checked: screenItems.includes(id) ? "" : null, "data-hs": id, onchange: async () => {
+  const box = el("input", {type: "checkbox", checked: screenItems.includes(id) ? "" : null, disabled: screenOn ? null : "", "data-hs": id, onchange: async () => {
     const wanted = box.checked;
     try {
       const has = (await api("/api/screen")).items.filter(x => x !== id);
-      screenItems = (await api("/api/screen", {items: wanted ? has.concat(id) : has})).items;
+      gotScreen(await api("/api/screen", {items: wanted ? has.concat(id) : has}));
     } catch (e) { alert("HappyScreen: " + e.message); }
     document.querySelectorAll("[data-hs]").forEach(b => { b.checked = screenItems.includes(b.dataset.hs); });
   }});

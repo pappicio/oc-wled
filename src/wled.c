@@ -30,7 +30,7 @@
 #include "json.h"
 #include "util.h"
 
-#define VERSION "0.6.0"
+#define VERSION "0.6.1"
 #define MAX_BODY (64 * 1024)
 #define INFO_EVERY 15.0
 #define FADE_S 0.5
@@ -2955,6 +2955,9 @@ int main(int argc, char **argv)
     spawn(control_loop, NULL, 128 * 1024);
     spawn(render_loop, NULL, 192 * 1024);
     spawn(agent_loop, NULL, 192 * 1024);
+    pthread_mutex_lock(&G);
+    scr_page();
+    pthread_mutex_unlock(&G);
 
     ls = socket(AF_INET, SOCK_STREAM, 0);
     setsockopt(ls, SOL_SOCKET, SO_REUSEADDR, &one, sizeof(one));

@@ -22,9 +22,6 @@ OC_PEER_KEEP=1 sh "$PLUGIN_DIR/scripts/oc-peer.sh" soc || true
 sh "$PLUGIN_DIR/scripts/oc-side.sh" choose oc-tunneled-wled "OC WLED" 8790 || { rm -f "$OC_PEER_OUT"; exit 1; }
 
 mkdir -p "$DATA_DIR"
-# The touchscreen page is in this plugin and oc-plugin links it: the copy of the API Server for oc-tunneled-wled would be in its place
-HS=/usr/data/happyscreen/plugins/oc-wled
-if [ ! -L "$HS" ] && [ -f "$HS/.oc-api-server" ]; then rm -rf "$HS"; fi
 # The daemon is native: scripts/oc-wled (build with 'make', see README).
 BIN="$PLUGIN_DIR/scripts/oc-wled"
 [ -f "$BIN" ] || { echo "[OpenCreator WLED] ERROR: native binary missing: $BIN (run 'make' first)."; exit 1; }

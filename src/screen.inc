@@ -3,22 +3,25 @@
  * The ticks: actions ("s:paused") and effects ("b:fire", "u:mine") that have a button there. One choice for this plugin and for
  * oc-tunneled-wled: it is on the board of the API Server (bridge/data/oc-wled-screen), a copy is in oc_wled_data/screen.json, and
  * the higher "rev" wins. The board is a file of this machine: it is looked at when somebody asks, and read only if it changed.
- *   GET  /api/screen           {"rev", "items"}
- *   POST /api/screen           {"items"}
+ * "on" is the page itself, on the touchscreen or not: the command oc-happyscreen of the API Server puts it there and takes it away.
+ *   GET  /api/screen           {"rev", "on", "items", "note"}
+ *   POST /api/screen           {"items"} and/or {"on"}
  * The agent: this daemon signs up to Moonraker as "oc_wled" and the page calls server.extensions.request. Nothing goes through
  * Klipper, so a print is never touched. */
 
 #define SCR_MOST 40
 #define WS_MOST (1024 * 1024)
 
-static char SCR_PATH[600], SCR_BOARD[700];
-static Json *SCR;               /* {"rev", "items"}, valid; guarded by G */
+static char SCR_PATH[600], SCR_BOARD[700], SCR_CMD[700], SCR_NOTE[300];
+static int SCR_PAGE = -1, SCR_BUSY;     /* the page as it was last asked for; being asked now */
+static Json *SCR;               /* {"rev", "on", "items"}, valid; guarded by G */
 static int SCR_CHANGES;         /* an effect was saved or deleted: its name may be another */
 static struct timespec SCR_SEEN;
 static off_t SCR_SIZE = -1;
 static ino_t SCR_INO;
 
 static int is_test_state(const char *s);
+static void spawn(void *(*fn)(void *), void *arg, size_t stack);
 
 static const char *const SCR_TEXT[] = {"Idle", "Heating", "Bed heating", "Ready", "Printing", "Paused", "Print finished",
                                        "Print cancelled", "Cooldown", "Error", "Waiting Klipper", "Klipper ready"};  /* as TEST_STATES */
@@ -65,7 +68,9 @@ static Json *scr_read(const char *path)
     if (rev && rev->t == J_INT && rev->i >= 0 && items && items->t == J_ARR) {
         int wrong;
         r = jobj();
+        const Json *on = jget(j, "on");
         jset(r, "rev", jint(rev->i));
+        jset(r, "on", jbool(!(on && on->t == J_BOOL && !on->b)));
         jset(r, "items", scr_items(items, &wrong));
     }
     json_free(j);
@@ -91,8 +96,48 @@ static void scr_write(int board)
     free(t);
 }
 
+/* Runs the command of the API Server, once at start and then when "on" changes. */
+static void *scr_page_thread(void *arg)
+{
+    (void)arg;
+    for (;;) {
+        char err[300] = "", note[300], *out = NULL;
+        size_t n = 0;
+        int on;
+        pthread_mutex_lock(&G);
+        on = gb(SCR, "on");
+        if (on == SCR_PAGE) {
+            SCR_BUSY = 0;
+            pthread_mutex_unlock(&G);
+            return NULL;
+        }
+        SCR_PAGE = on;
+        pthread_mutex_unlock(&G);
+        if (access(SCR_CMD, X_OK) != 0) snprintf(note, sizeof(note), "Update api-server on the printer.");
+        else {
+            char *argv[] = {SCR_CMD, "--own", on ? "install" : "remove", "oc-wled", NULL};
+            run_child(argv, "", 0, &out, &n, err, sizeof(err), 30);
+            snprintf(note, sizeof(note), "%.290s", out && n ? out : err);
+            str_trim(note);
+        }
+        free(out);
+        WLA("touchscreen: %s", note[0] ? note : "nothing to do");
+        pthread_mutex_lock(&G);
+        snprintf(SCR_NOTE, sizeof(SCR_NOTE), "%s", note);
+        pthread_mutex_unlock(&G);
+    }
+}
+
+/* caller holds G */
+static void scr_page(void)
+{
+    if (SCR_BUSY || gb(SCR, "on") == SCR_PAGE) return;
+    SCR_BUSY = 1;
+    spawn(scr_page_thread, NULL, 128 * 1024);
+}
+
 /* The board against the copy here. Caller holds G. */
-static void scr_sync(void)
+static void scr_sync_board(void)
 {
     struct stat st;
     Json *there;
@@ -121,11 +166,18 @@ static void scr_sync(void)
     SCR_INO = st.st_ino;
 }
 
+static void scr_sync(void)
+{
+    scr_sync_board();
+    scr_page();
+}
+
 static void scr_init(const char *oc)
 {
     static const char *const FIRST[] = {"s:heating", "s:printing", "s:paused", "s:complete"};
     snprintf(SCR_PATH, sizeof(SCR_PATH), "%s/screen.json", DATA);
     snprintf(SCR_BOARD, sizeof(SCR_BOARD), "%s/bridge/data/oc-wled-screen", oc);
+    snprintf(SCR_CMD, sizeof(SCR_CMD), "%s/bridge/cmd/oc-happyscreen", oc);
     SCR = scr_read(SCR_PATH);
     if (!SCR) {
         Json *a = jarr();
@@ -133,9 +185,10 @@ static void scr_init(const char *oc)
         for (k = 0; k < 4; k++) jpush(a, jstr(FIRST[k]));
         SCR = jobj();
         jset(SCR, "rev", jint(0));
+        jset(SCR, "on", jbool(1));
         jset(SCR, "items", a);
     }
-    scr_sync();
+    scr_sync_board();
 }
 
 static void scr_edited(void)
@@ -145,20 +198,34 @@ static void scr_edited(void)
     pthread_mutex_unlock(&G);
 }
 
+/* caller holds G */
+static Json *scr_shown(void)
+{
+    Json *r = json_dup(SCR);
+    jset(r, "note", jstr(SCR_NOTE));
+    return r;
+}
+
 static void api_screen_get(Req *rq)
 {
     Json *r;
     pthread_mutex_lock(&G);
     scr_sync();
-    r = json_dup(SCR);
+    r = scr_shown();
     pthread_mutex_unlock(&G);
     send_json(rq, 200, r);
 }
 
 static void api_screen_post(Req *rq, const Json *data)
 {
-    int wrong;
-    Json *items = scr_items(jget(data, "items"), &wrong), *r;
+    int wrong = 0;
+    const Json *on = jget(data, "on"), *raw = jget(data, "items");
+    Json *items = raw ? scr_items(raw, &wrong) : NULL, *r;
+    if ((!on && !raw) || (on && on->t != J_BOOL)) {
+        json_free(items);
+        send_err(rq, 400, "'items' or 'on' expected");
+        return;
+    }
     if (wrong) {
         json_free(items);
         send_err(rq, 400, "at most 40 actions and effects, each one once");
@@ -167,10 +234,12 @@ static void api_screen_post(Req *rq, const Json *data)
     pthread_mutex_lock(&G);
     scr_sync();
     jset(SCR, "rev", jint(scr_rev(SCR) + 1));
-    jset(SCR, "items", items);
+    if (on) jset(SCR, "on", jbool(on->b));
+    if (items) jset(SCR, "items", items);
     scr_write(1);
     SCR_SIZE = -1;
-    r = json_dup(SCR);
+    scr_page();
+    r = scr_shown();
     pthread_mutex_unlock(&G);
     send_json(rq, 200, r);
 }

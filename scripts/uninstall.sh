@@ -11,4 +11,6 @@ for d in /usr/data/opencreator/klipper/config; do
     [ -f "$d/printer.cfg" ] && "$PYTHON" -I "$PLUGIN_DIR/scripts/apply_macros.py" remove "$d" || true
 done
 sh "$PLUGIN_DIR/scripts/install_sbc.sh" remove || true
+HS=/usr/data/opencreator/bridge/cmd/oc-happyscreen
+[ ! -x "$HS" ] || "$HS" --own remove oc-wled || true
 echo "[OpenCreator WLED] Settings kept in /usr/data/opencreator/oc_wled_data (delete it to reset)."
