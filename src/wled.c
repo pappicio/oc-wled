@@ -30,7 +30,7 @@
 #include "json.h"
 #include "util.h"
 
-#define VERSION "0.5.13"
+#define VERSION "0.6.0"
 #define MAX_BODY (64 * 1024)
 #define INFO_EVERY 15.0
 #define FADE_S 0.5
@@ -580,6 +580,8 @@ typedef struct {
     double frac[2];     /* X / Y position as fraction of max travel (0, 0.5, 1) */
     int x2_inverted;    /* static test: X2 mirrored instead of following X1 */
     double start, until;
+    int keep;           /* from the touchscreen: until a print starts */
+    char name[64], item[64];
 } Override;
 
 typedef struct {
@@ -813,7 +815,8 @@ static void decide_inner(double now, char *state, Info *info)
     const char *ps;
     int preprint;
     memset(info, 0, sizeof(*info));
-    if (E.ov_on && now >= E.ov.until) { E.ov_on = 0; WLA("test finished"); }
+    if (E.ov_on && (now >= E.ov.until || (E.ov.keep && s->connected && (!strcmp(s->print_state, "printing") ||
+                                                                        !strcmp(s->print_state, "paused"))))) { E.ov_on = 0; WLA("test finished"); }
     if (E.ov_on) {
         double progress = E.ov.has_p ? E.ov.p : fmod(now - E.ov.start, 8.0) / 8.0;
         const char *name = E.ov.state;
@@ -1593,7 +1596,9 @@ static void moon_fetch(Status *out)
     status_init(out);
     moon_base_url(base, sizeof(base));
     if (strcmp(base, MOON.url) != 0) {
+        pthread_mutex_lock(&G);
         snprintf(MOON.url, sizeof(MOON.url), "%s", base);
+        pthread_mutex_unlock(&G);
         moon_forget();
     }
     if (!base[0]) return;
@@ -2603,12 +2608,14 @@ static const char *mime_of(const char *p)
 }
 
 #include "custom_api.inc"
+#include "screen.inc"
 
 static void handle_get(Req *rq)
 {
     const char *path = rq->path;
     if (!strcmp(path, "/api/status")) { send_json(rq, 200, daemon_status()); return; }
     if (!strcmp(path, "/api/effects")) { api_effects_list(rq); return; }
+    if (!strcmp(path, "/api/screen")) { api_screen_get(rq); return; }
     if (!strcmp(path, "/api/config")) {
         Json *r = jobj(), *ts = jarr();
         size_t k;
@@ -2671,10 +2678,14 @@ static void handle_post(Req *rq)
         send_json(rq, 200, r);
     } else if (!strcmp(path, "/api/effects/get")) {
         api_effects_get(rq, data);
+    } else if (!strcmp(path, "/api/screen")) {
+        api_screen_post(rq, data);
     } else if (!strcmp(path, "/api/effects/save")) {
         api_effects_save(rq, data);
+        scr_edited();
     } else if (!strcmp(path, "/api/effects/delete")) {
         api_effects_delete(rq, data);
+        scr_edited();
     } else if (!strcmp(path, "/api/wled/scan")) {
         send_json(rq, 200, wled_scan());
     } else if (!strcmp(path, "/api/wled/read")) {
@@ -2926,6 +2937,7 @@ int main(int argc, char **argv)
     CFG = load_config();
     log_level_apply();
     custom_reload();
+    scr_init(oc);
     status_init(&E.status);
     status_init(&moon_status);
     E.klipper = -1;   /* null until Klipper has connected once */
@@ -2942,6 +2954,7 @@ int main(int argc, char **argv)
     spawn(poll_loop, NULL, 192 * 1024);
     spawn(control_loop, NULL, 128 * 1024);
     spawn(render_loop, NULL, 192 * 1024);
+    spawn(agent_loop, NULL, 192 * 1024);
 
     ls = socket(AF_INET, SOCK_STREAM, 0);
     setsockopt(ls, SOL_SOCKET, SO_REUSEADDR, &one, sizeof(one));

@@ -331,6 +331,17 @@ Available Mainsail macros (added to `my-printer.cfg`, also on the SBC in tunnele
 
 Manual power-off survives restarts and keeps the strip off until it is manually switched on again.
 
+## The touchscreen page
+
+With [HappyScreen](https://opencreatorcfw.github.io/happyscreen/) 0.8.0 or newer and an up to date OpenCreator the touchscreen has a
+**WLED** page: strip on and off, brightness, what it is showing, and a button for each action and effect that you tick with
+**HappyScreen** in the settings page (up to 40, saved at once). A tap plays it for 10 seconds, or until a print starts with
+**Keep it on**; another tap stops it. It is in **Settings**, **HappyPlugins**; for a tile on the home screen hold a widget there and
+add **WLED**.
+
+The ticks are kept on the printer in `bridge/data/oc-wled-screen`, so they are the same for this plugin and for oc-tunneled-wled. The page
+talks with this plugin through Moonraker, never through Klipper: it can be used during a print.
+
 ## The printer's own light
 
 With a WLED strip the light of the printer is not needed, so the installer turns it **off at start**, on the
@@ -450,6 +461,7 @@ For itself, this plugin also installs or checks:
 
 - macros and LED settings in `my-printer.cfg`, on the Creator and on the SBC (there through Moonraker, SSH only if Moonraker refuses)
 - the Mainsail menu entry
+- the WLED page of HappyScreen
 
 - **At install** it asks if an SBC is connected. If yes, it asks IP address (suggested when `opencreatorsbc.local` answers), user `[pi]`,
   SSH port `[22]` and password. Without an SBC, only the Creator side is installed.

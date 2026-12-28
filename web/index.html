@@ -150,6 +150,9 @@ body.fx-tab .zoom-control { display: none; }
 .fx-group { padding: 8px 14px 2px; font-size: 11.5px; text-transform: uppercase; letter-spacing: .08em; color: var(--muted); }
 .fx-item { display: block; width: 100%; text-align: left; border: 0; border-radius: 0; background: none; padding: 7px 14px; }
 .fx-item.sel { background: var(--panel2); box-shadow: inset 3px 0 var(--accent); }
+.fx-line { display: flex; align-items: center; } .fx-line .fx-item { flex: 1; min-width: 0; }
+.hs { display: inline-flex; align-items: center; gap: 5px; color: var(--muted); font-size: 11.5px; cursor: pointer; white-space: nowrap; }
+.fx-line .hs { padding: 7px 14px 7px 6px; } .tests .pair { display: inline-flex; align-items: center; gap: 8px; }
 .fx-item small { display: block; color: var(--muted); font-size: 11.5px; }
 .fx-main .fields { padding-top: 6px; }
 .fx-layer { border: 1px solid var(--line); border-radius: 9px; background: var(--panel2); margin: 0 14px 12px; }
@@ -630,7 +633,7 @@ function render() {
     d.append(fields);
     if (card.tests) {
       const tests = el("div", {class: "tests"});
-      for (const s of card.tests) tests.append(el("button", {onclick: () => runTest(s)}, tr("t." + s)));
+      for (const s of card.tests) tests.append(el("span", {class: "pair"}, el("button", {onclick: () => runTest(s)}, tr("t." + s)), screenTick("s:" + s)));
       d.append(tests);
     }
     if (card.segmentTests &&
@@ -1011,10 +1014,11 @@ function renderFx() {
   const side = el("div", {class: "card fx-side"}, el("h3", {}, ft("fx_list")));
   const file = el("input", {type: "file", accept: ".json,application/json", hidden: "", onchange: e => { fxImport(e.target.files[0]); e.target.value = ""; }});
   side.append(el("div", {class: "fx-actions"}, el("button", {class: "primary", onclick: fxNew}, ft("fx_new")), el("button", {onclick: () => file.click()}, ft("fx_import")), file));
+  if (screenItems) side.append(el("p", {class: "desc"}, lang === "it" ? "☑ = pulsante sullo schermo della stampante (HappyScreen). Si salva da solo." : "☑ = button on the printer's touchscreen (HappyScreen). Saved at once."));
   const fxItem = e => {
     const b = el("button", {class: "fx-item" + (fx && fx.id === e.id ? " sel" : ""), onclick: () => fxOpen(e.id)}, e.name);
     if (e.uses && e.uses.length) { const sm = el("small", {}, e.uses.map(u => ft("u_" + u)).join(" · ")); b.append(sm); }
-    return b;
+    return el("div", {class: "fx-line"}, b, screenTick(e.id, true));
   };
   const plain = effects.filter(e => e.position === "builtin"), wl = effects.filter(e => isWled(e)), mine = effects.filter(e => e.position !== "builtin" && e.position !== "wled");
   const cols = el("div", {class: "fx-cols"});
@@ -1152,6 +1156,21 @@ async function save() {
     m.className = "msg ok"; m.textContent = tr("saved");
     return true;
   } catch (e) { m.className = "msg bad"; m.textContent = tr("save_fail") + ": " + e.message; return false; }
+}
+// Ticks for the touchscreen (HappyScreen): saved at once, not with the Save button. screenItems null: this version has no such page
+let screenItems = null;
+async function loadScreen() { try { screenItems = (await api("/api/screen")).items; } catch (_) { screenItems = null; } }
+function screenTick(id, short) {
+  if (!screenItems) return null;
+  const box = el("input", {type: "checkbox", checked: screenItems.includes(id) ? "" : null, "data-hs": id, onchange: async () => {
+    const wanted = box.checked;
+    try {
+      const has = (await api("/api/screen")).items.filter(x => x !== id);
+      screenItems = (await api("/api/screen", {items: wanted ? has.concat(id) : has})).items;
+    } catch (e) { alert("HappyScreen: " + e.message); }
+    document.querySelectorAll("[data-hs]").forEach(b => { b.checked = screenItems.includes(b.dataset.hs); });
+  }});
+  return el("label", {class: "hs", title: lang === "it" ? "Mostra il pulsante sullo schermo della stampante (HappyScreen)" : "Show the button on the printer's touchscreen (HappyScreen)"}, box, short ? null : "HappyScreen");
 }
 async function runTest(state) {
   if (dirty && !(await save())) return;
@@ -1596,6 +1615,7 @@ async function init() {
   cfg = res.config; defaults = res.defaults;
   testStates = (res.test_states || []).filter(x => x !== "heating_bed");
   await fxLoadList();
+  await loadScreen();
   render(); markDirty(false);
   $("#tab-settings").addEventListener("click", () => showTab("settings"));
   $("#tab-fx").addEventListener("click", () => showTab("fx"));
