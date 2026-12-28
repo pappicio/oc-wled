@@ -322,7 +322,7 @@ grep 'OpenCreator WLED' /tmp/*wled*.log | tail -40
 
 The settings page provides a power button and a master brightness slider.
 
-Available Mainsail macros (added to `my-printer.cfg`, also on the SBC in tunneled mode):
+Available Mainsail macros (in `config/api-server/oc-wled.cfg`, on the SBC in `config/mode-monitor/oc-wled.cfg`):
 
     WLED_ON
     WLED_OFF
@@ -346,7 +346,8 @@ talks with this plugin through Moonraker, never through Klipper: it can be used 
 ## The printer's own light
 
 With a WLED strip the light of the printer is not needed, so the installer turns it **off at start**, on the
-Creator and on the SBC (tunneled). It writes this at the end of `my-printer.cfg`, which wins over `printer.base.cfg`:
+Creator and on the SBC (tunneled). It writes this with its macros in `oc-wled.cfg`, in the folder that the API Server
+(`config/api-server/`) or the Mode Monitor of the SBC (`config/mode-monitor/`) loads after `printer.base.cfg`, so it wins:
 
     [led chamber_led]
     white_pin: PB5
@@ -357,7 +358,8 @@ Creator and on the SBC (tunneled). It writes this at the end of `my-printer.cfg`
   same for the `WLED_...` macros.
 - You want it on or dim? Change `initial_WHITE` (0.0 to 1.0) there: updates keep your value.
 - For one time only: `SET_LED LED=chamber_led WHITE=1`. The light can still be turned on from the screen.
-- `my-printer.cfg` is created if missing, and `[include my-printer.cfg]` is added to `printer.cfg` after the other
+- Until 0.6.1 all this was in `my-printer.cfg`: the update moves it, after a backup, and keeps your `initial_WHITE`. With an API
+  Server before 1.29.0 or a Mode Monitor before 2.13.0 it still goes there: `my-printer.cfg` is created if missing, and `[include my-printer.cfg]` is added to `printer.cfg` after the other
   includes and before the `#*#` block. Before every change a `.bak.oc-wled-<date>` copy is made.
 - The SBC is changed through its Moonraker, also in SoC mode: no password. Only if that Moonraker does not trust
   the Creator, the installer asks for SSH.
@@ -460,7 +462,7 @@ machines, and installs the missing ones:
 
 For itself, this plugin also installs or checks:
 
-- macros and LED settings in `my-printer.cfg`, on the Creator and on the SBC (there through Moonraker, SSH only if Moonraker refuses)
+- macros and LED settings in a file of its own, `oc-wled.cfg`, on the Creator and on the SBC (there through Moonraker, SSH only if Moonraker refuses)
 - the Mainsail menu entry
 - the WLED page of HappyScreen
 

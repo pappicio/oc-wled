@@ -19,11 +19,11 @@ SBC_IP="$(known HOST)"
 if [ "${1:-}" = "remove" ]; then
     echo "SBC found: $SBC_IP - removing the WLED settings."
     "$BASE_PYTHON" -I "$M" remove-remote "$SBC_IP" ||
-        { echo "WARNING: SBC not changed: delete the oc-wled blocks in its my-printer.cfg by hand."; exit 1; }
+        { echo "WARNING: SBC not changed: delete config/mode-monitor/oc-wled.cfg there by hand."; exit 1; }
     exit 0
 fi
 
-echo "SBC found: $SBC_IP - setting up its my-printer.cfg through Moonraker."
+echo "SBC found: $SBC_IP - setting up its Klipper config through Moonraker."
 RC=0
 "$BASE_PYTHON" -I "$M" install-remote "$SBC_IP" "$SOC_URL" || RC=$?
 [ "$RC" -ne 0 ] || { echo "SBC configured."; exit 0; }

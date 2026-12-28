@@ -29,14 +29,14 @@ BIN="$PLUGIN_DIR/scripts/oc-wled"
 "$PYTHON" -I "$PLUGIN_DIR/scripts/oc_navi.py" add "OC WLED" 8790 "/" "$ICON" 92 ||
     echo "[OpenCreator WLED] WARNING: Mainsail menu not changed."
 
-# my-printer.cfg: Mainsail macros (WLED_ON / WLED_OFF / WLED_TOGGLE / WLED_BRIGHTNESS) and printer light off.
+# Klipper config: Mainsail macros (WLED_ON / WLED_OFF / WLED_TOGGLE / WLED_BRIGHTNESS) and printer light off.
 CFG_DIR=""
 for d in /usr/data/opencreator/klipper/config; do
     [ -f "$d/printer.cfg" ] && { CFG_DIR="$d"; break; }
 done
 if [ -n "$CFG_DIR" ]; then
     "$PYTHON" -I "$PLUGIN_DIR/scripts/apply_macros.py" install "$CFG_DIR" "http://127.0.0.1:8790" ||
-        echo "[OpenCreator WLED] WARNING: my-printer.cfg not set up."
+        echo "[OpenCreator WLED] WARNING: Klipper macros not set up."
 else
     echo "[OpenCreator WLED] WARNING: Klipper config not found, macros not installed."
 fi

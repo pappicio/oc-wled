@@ -30,7 +30,7 @@
 #include "json.h"
 #include "util.h"
 
-#define VERSION "0.6.1"
+#define VERSION "0.6.2"
 #define MAX_BODY (64 * 1024)
 #define INFO_EVERY 15.0
 #define FADE_S 0.5

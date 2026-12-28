@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
 """OC WLED in the Klipper config, on the Creator (SoC) and on the SBC (tunneled). Stdlib only.
 
-In my-printer.cfg: the WLED macros, and the printer's own light (chamber_led) off at start.
-In printer.cfg: [include my-printer.cfg], after the other includes and before the #*# block.
+The WLED macros, and the printer's own light (chamber_led) off at start, in a file of ours in the folder that the API Server
+(printer) or the Mode Monitor (SBC) loads: api-server/ or mode-monitor/. If that is an old version: in my-printer.cfg, with its
+[include my-printer.cfg] in printer.cfg, after the other includes and before the #*# block.
 
 usage: apply_macros.py install CONFIG_DIR API_URL      files on this machine
        apply_macros.py remove  CONFIG_DIR
@@ -21,6 +22,13 @@ import urllib.request
 
 BLOCK_RE = re.compile(r"\n?# BEGIN oc-wled\n.*?^# END oc-wled\n?", re.S | re.M)
 LED_BLOCK_RE = re.compile(r"\n?# BEGIN oc-wled-light\n.*?^# END oc-wled-light\n?", re.S | re.M)
+# The API Server (printer) loads the folder api-server of Klipper's config, the Mode Monitor (SBC) the folder mode-monitor. Each
+# has a file by its own name there.
+# Our file goes there; without them, in my-printer.cfg as before.
+FILE, OTHER = "oc-wled.cfg", "oc-tunneled-wled.cfg"     # OTHER: of the plugin for the other machine, only one of the two is installed
+HEAD = ("# Written by OC WLED: changes are lost at its next update, but for initial_WHITE of the light.\n"
+        "# A section with the same name in my-printer.cfg comes first.\n")
+PLUG_INC_RE = re.compile(r"^\s*\[include\s+(?:\./)?plugins/\*\.cfg\]")
 INC_RE = re.compile(r"^\s*\[include\s+(?:\./)?my-printer\.cfg\]\s*(?:[#;].*)?$")
 BASE_INC_RE = re.compile(r"^\s*\[include\s+(?:\./)?printer\.base\.cfg\]")
 LED_RE = re.compile(r"^\[led\s+chamber_led\][^\n]*\n((?:(?!\[)[^\n]*\n?)*)", re.M)
@@ -72,6 +80,7 @@ class Denied(Exception):
 class Local:
     def __init__(self, cfg_dir):
         self.dir, self.moonraker = cfg_dir, "http://127.0.0.1:7125"
+        self.folder = "api-server" if os.path.normpath(cfg_dir).endswith("/klipper/config") else "mode-monitor"
 
     def read(self, name):
         """The text, or None if the file does not exist. Any other problem is an error: never taken for empty."""
@@ -97,10 +106,14 @@ class Local:
             os.chown(tmp, st.st_uid, st.st_gid)
         os.replace(tmp, os.path.realpath(path))
 
+    def delete(self, name):
+        os.unlink(os.path.join(self.dir, name))
+
 
 class Remote:
     def __init__(self, host):
         self.moonraker = "http://%s:7125" % ("[%s]" % host if ":" in host else host)
+        self.folder = "mode-monitor"
 
     def _call(self, request):
         try:
@@ -121,13 +134,18 @@ class Remote:
 
     def write(self, name, text):
         mark = "----oc-wled-%d" % time.time_ns()
+        folder, _, base = name.rpartition("/")
+        where = "--%s\r\nContent-Disposition: form-data; name=\"path\"\r\n\r\n%s\r\n" % (mark, folder) if folder else ""
         body = ("--%s\r\nContent-Disposition: form-data; name=\"root\"\r\n\r\nconfig\r\n"
-                "--%s\r\nContent-Disposition: form-data; name=\"file\"; filename=\"%s\"\r\n"
-                "Content-Type: application/octet-stream\r\n\r\n%s\r\n--%s--\r\n" % (mark, mark, name, text, mark)).encode("utf-8")
+                "%s--%s\r\nContent-Disposition: form-data; name=\"file\"; filename=\"%s\"\r\n"
+                "Content-Type: application/octet-stream\r\n\r\n%s\r\n--%s--\r\n" % (mark, where, mark, base, text, mark)).encode("utf-8")
         self._call(urllib.request.Request(self.moonraker + "/server/files/upload", data=body, method="POST",
                                           headers={"Content-Type": "multipart/form-data; boundary=" + mark}))
         if self.read(name) != text:
             raise RuntimeError("%s was not written correctly" % name)
+
+    def delete(self, name):
+        self._call(urllib.request.Request(self.moonraker + "/server/files/config/" + urllib.parse.quote(name), method="DELETE"))
 
 
 # ---------------------------------------------------------------- the texts
@@ -199,6 +217,19 @@ def with_include(text):
         "moved after printer.base.cfg" if moved else "added"
 
 
+def folder_of(place, printer):
+    """The folder for our file, or None. printer.cfg must load it after printer.base.cfg, or our light would not win."""
+    lines = printer.splitlines()
+    base = max([i for i, l in enumerate(lines) if BASE_INC_RE.match(l)], default=-1)
+    if not any(PLUG_INC_RE.match(l) for l in lines[base + 1:]):
+        return None
+    return place.folder if place.read("%s/%s.cfg" % (place.folder, place.folder)) is not None else None
+
+
+def ours(text):
+    return bool(text) and text.startswith("# Written by OC WLED")
+
+
 # ---------------------------------------------------------------- the work
 def save(place, changes):
     stamp = time.strftime("%Y%m%d-%H%M%S")
@@ -239,8 +270,13 @@ def install(place, url):
     rest = LED_BLOCK_RE.sub("\n", BLOCK_RE.sub("\n", mine)).strip("\n")
     present = headers(rest) | headers(printer)                    # written by the user: left alone
     own_light = "led chamber_led" in present
-    light = None if own_light else light_block(place.read("printer.base.cfg"), mine)
+    folder = folder_of(place, printer)
+    there = place.read("%s/%s" % (folder, FILE)) if folder else None
+    before = place.read("%s/%s" % (folder, OTHER)) if folder else None
+    light = None if own_light else light_block(place.read("printer.base.cfg"), "\n".join(t for t in (there, before, mine) if t))
     blocks = [b for b in (macros_block(url, present), light) if b]
+    if folder:
+        return install_file(place, folder, blocks, there, before, old, mine, rest, light, own_light)
     new = "\n".join(([rest + "\n"] if rest else []) + blocks)      # last in the file: it wins
     if not blocks and rest == mine.strip("\n"):
         new = mine
@@ -265,10 +301,46 @@ def install(place, url):
     restart_klipper(place)
 
 
+def install_file(place, folder, blocks, there, before, old, mine, rest, light, own_light):
+    """The sections in a file of ours. What the versions before had in my-printer.cfg goes away."""
+    name, text = "%s/%s" % (folder, FILE), HEAD + "\n" + "\n".join(blocks)
+    changed = False
+    if own_light:
+        print("[led chamber_led] is already in your config: left as it is.")
+    elif not light:
+        print("No [led chamber_led] in printer.base.cfg: the printer's own light is left as it is.")
+    if blocks and there != text:
+        place.write(name, text)       # first the new ones, then the old ones away
+        print("%s: WLED macros%s." % (name, " and printer light off at start" if light else ""))
+        changed = True
+    elif not blocks and ours(there):
+        place.delete(name)
+        changed = True
+    if ours(before):
+        place.delete("%s/%s" % (folder, OTHER))
+        changed = True
+    if rest != mine.strip("\n"):
+        save(place, [("my-printer.cfg", old, rest + "\n" if rest else "# my-printer.cfg: personal settings\n")])
+        print("my-printer.cfg: the WLED block of the versions before is no longer there.")
+        changed = True
+    if changed:
+        restart_klipper(place)
+    else:
+        print("%s already up to date: Klipper not restarted." % name)
+
+
 def remove(place):
     old = place.read("my-printer.cfg")
     mine = repair(old or "")
+    gone = False
+    for name in ["%s/%s" % (place.folder, n) for n in (FILE, OTHER)]:
+        if ours(place.read(name)):
+            place.delete(name)
+            print("%s removed." % name)
+            gone = True
     if "# BEGIN oc-wled" not in mine:
+        if gone:
+            restart_klipper(place)
         return
     rest = LED_BLOCK_RE.sub("\n", BLOCK_RE.sub("\n", mine)).strip("\n")
     # the file and its include stay: other plugins use them
