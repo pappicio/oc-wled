@@ -10,6 +10,7 @@ SOC_URL="http://opencreatorsoc.local:8790"
 
 known() { sed -n "s/^$1=//p" "${OC_PEER_OUT:-/nonexistent}" 2>/dev/null || true; }    # answers given to oc-peer.sh
 [ "$(known PEER)" != no ] || { echo "No SBC: only the Creator."; exit 0; }
+[ "$(known KLIPPER)" != no ] || { echo "No Klipper on the SBC: there is nothing to set there."; exit 0; }
 SBC_IP="$(known HOST)"
 [ -n "$SBC_IP" ] || SBC_IP="$("$BASE_PYTHON" -I "$H" detect 2>/dev/null)" || {
     echo "No SBC found: only the Creator."
