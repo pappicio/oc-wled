@@ -29,8 +29,9 @@
 
 #include "json.h"
 #include "util.h"
+#include "oc_peer.h"
 
-#define VERSION "0.6.2"
+#define VERSION "0.7.0"
 #define MAX_BODY (64 * 1024)
 #define INFO_EVERY 15.0
 #define FADE_S 0.5
@@ -1481,6 +1482,7 @@ static void moon_base_url(char *out, size_t sz)
             free(txt);
         }
         moon_mode = "tunneled";
+        if (oc_peer_linked(ip, sizeof(ip)) == 0) { snprintf(out, sz, "http://%s:7125", ip); return; }
         if (!host[0] || resolver_get(&MOON.res, host, ip, sizeof(ip), &v6) != 0) return;
         snprintf(out, sz, v6 ? "http://[%s]:7125" : "http://%s:7125", ip);
         return;

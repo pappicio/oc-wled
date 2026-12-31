@@ -1,8 +1,10 @@
-"""Name resolution. The Creator libc cannot resolve .local names: ask Avahi."""
+"""Name resolution. oc_net.py knows the SBC; for other .local names, that the Creator libc cannot resolve, Avahi."""
 import ipaddress
 import socket
 import subprocess
 import time
+
+import oc_net
 
 AVAHI_RESOLVER = "/opt/bin/avahi-resolve-host-name"
 
@@ -16,6 +18,9 @@ def resolve_host(host):
         return ipaddress.ip_address(host)
     except ValueError:
         pass
+    known = oc_net.known(host)
+    if known:
+        return ipaddress.ip_address(known)
     try:
         result = subprocess.run(
             [AVAHI_RESOLVER, "-4", host], stdout=subprocess.PIPE,

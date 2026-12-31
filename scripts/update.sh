@@ -14,7 +14,7 @@ echo "[OpenCreator WLED] Checking Python..."
 sh "$PLUGIN_DIR/scripts/oc-side.sh" only oc-tunneled-wled "OC WLED" 8790 --update
 
 OC_PEER_OUT="$(mktemp 2>/dev/null || echo "/tmp/oc-peer.$$")"; export OC_PEER_OUT    # its answers, for the SBC step below
-# Other side (SoC / SBC), mDNS, API Server and Mode Monitor: asks, and installs only what is missing. Never fatal.
+# Other side (SoC / SBC), API Server and Mode Monitor: asks, and installs only what is missing. Never fatal.
 sh "$PLUGIN_DIR/scripts/oc-peer.sh" soc --update || true
 
 mkdir -p "$DATA_DIR"
@@ -41,7 +41,7 @@ fi
 sh "$PLUGIN_DIR/scripts/install_sbc.sh" || true
 rm -f "$OC_PEER_OUT"
 
-echo "[OpenCreator WLED] Settings: http://opencreatorsoc.local:8790/"
+echo "[OpenCreator WLED] Settings: http://$(ip -4 route get 192.0.2.1 2>/dev/null | sed -n 's/.* src \([0-9.]*\).*/\1/p' | head -n 1):8790/"
 echo "[OpenCreator WLED] In WLED enable Config > Sync Interfaces > Receive UDP realtime."
 
 # After an update the old daemon keeps running: stop it, the supervisor starts the new one.

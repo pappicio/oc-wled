@@ -12,11 +12,12 @@ import urllib.request
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
+import oc_net  # noqa: E402
 from netutil import resolve_host  # noqa: E402
 
 API_CONFIG = "/usr/data/opencreator/api-server.json"
 DEFAULT_HOST = "opencreatorsbc.local"
-SOC_URL = "http://opencreatorsoc.local:8790"
+SOC_URL = "http://opencreatorsoc.local:8790"     # apply_macros.py puts the address there, the one that the Mode Monitor keeps
 
 
 def sbc_host():
@@ -25,7 +26,7 @@ def sbc_host():
             host = str(json.load(f).get("remote_host", "")).strip()
     except (OSError, ValueError, AttributeError):
         host = ""
-    return host or DEFAULT_HOST
+    return oc_net.linked() or host or DEFAULT_HOST
 
 
 def detect():
