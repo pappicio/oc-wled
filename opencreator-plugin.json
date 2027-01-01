@@ -3,7 +3,7 @@
   "name": "OpenCreator WLED",
   "author": "pappicio",
   "version": "0.7.0",
-  "description": "Drives a WLED strip from the printer state: white-to-red heating gradient, a glow that follows the carriage while printing, pause, complete and cooldown effects. Any LED count, settings web page on port 8790. Works in SoC and Tunneled modes.",
+  "description": "Drives a WLED strip from the printer state: white-to-red heating gradient, a glow that follows the carriage while printing, pause, complete and cooldown effects. Any LED count, settings web page on port 8790. Works in SoC and Tunneled modes. Provided as is, without any warranty: the author accepts no liability of any kind for any damage. Whoever installs or uses it does so at their own risk and under their own full responsibility.",
   "install_on": "printer",
   "requires": {
     "models": ["Creator5", "Creator5Pro"],
